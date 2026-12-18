@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import math
 import signal
 import sys
@@ -133,6 +134,17 @@ def voice_test(cfg: config.Config, apps: list[str]) -> int:
     finally:
         mic.close()
         print("Microphone closed.")
+
+
+INFO_ASK = re.compile(
+    r"\b(tell me|let me know|show me|how much|how many|what is|what's|whats|which|is it|is the|is this|are the|"
+    r"check (?:if|whether|how|what)|find out|compare|price|cost|costs|good deal|worth|summar|"
+    r"sag mir|zeig mir|wie viel|wieviel|was kostet|ob |preis|lohnt)\b", re.I)
+
+
+def wants_information(command: str, result: str) -> bool:
+    """The task asked to find something out: keep the result on screen (a note), not just a toast."""
+    return bool(INFO_ASK.search(command)) or len(result) > 140
 
 
 class ListenApp:
@@ -382,6 +394,10 @@ class ListenApp:
             return f"Stopped by the kill switch after {result.steps} step(s). Listening is paused."
         if result.status == "done":
             self._learn(self._fixes.pop(command, []), result.message)
+            if wants_information(command, result.message):
+                # "tell me if the Öhlins is a good price": the findings stay on screen as a note
+                self._last_answer = (command, result.message)
+                self.show_answer(command, result.message)
         label = RESULT_LABELS.get(result.status, result.status)
         if result.status == "ask_user":
             return f"Needs you: {result.message} Say the command again with that detail."

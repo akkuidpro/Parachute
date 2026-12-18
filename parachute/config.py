@@ -103,7 +103,7 @@ class DebugConfig:
 @dataclass
 class VoiceConfig:
     # Spoken replies with the Windows voices on this PC (nothing downloaded, nothing sent).
-    enabled: bool = False
+    enabled: bool = True
     speed: str = "normal"   # slow | normal | fast
     volume: int = 90        # 0-100
     name: str = ""          # a Windows voice name; "" = pick one in the language you spoke

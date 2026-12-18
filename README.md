@@ -143,7 +143,7 @@ When it asks permission (Enter allows, Esc refuses):
 Always on, in every level: Esc twice stops everything; Parachute never types passwords, card
 numbers or tokens; it stops on sign-in and payment screens.
 
-**Talks back** (off by default) lets Parachute say short things out loud with a Windows voice.
+**Talks back** (on by default, switch it off in Settings) lets Parachute say short things out loud with a Windows voice.
 **Questions** are answered without touching your PC, as a note that stays until you close it
 (× to close, Copy to copy, drag it anywhere). Say "show me that as a note" to pin the last answer.
 Hover over the blue line at the top to open a small panel where you can type a command.
@@ -163,7 +163,7 @@ Everything is also in the settings file `%APPDATA%\Parachute\config.toml` (for d
 | `[agent] max_steps = 25` | The most steps for one task. |
 | `[agent] dry_run = false` | `true` = only print the steps, never do them. |
 | `[safety] confirm_level = "important"` | `"big"`, `"important"` or `"strict"` (see above). |
-| `[voice] enabled = false` | Spoken replies with a Windows voice. `speed`, `volume`, `name` fine-tune it. |
+| `[voice] enabled = true` | Spoken replies with a Windows voice. `speed`, `volume`, `name` fine-tune it. |
 | `[privacy] web_search = false` | Questions may use OpenAI's own web search. |
 | `[safety] confirm_level = "important"` | When the confirmation box appears: `"important"` (default), `"strict"` (asks more often) or `"off"`. |
 | `[safety] kill_switch_window_seconds = 0.6` | How fast you have to press Esc twice. |
@@ -187,7 +187,7 @@ answer appears as a note that stays until you close it. Setting "Questions: let 
 up on the web" (off by default) lets OpenAI's own web search be used for questions; Parachute itself
 still talks only to OpenAI.
 
-Parachute's spoken replies (Settings, "Talks back", off by default) are made by the Windows voices on
+Parachute's spoken replies (Settings, "Talks back", on by default) are made by the Windows voices on
 this PC: nothing is downloaded or sent, and the microphone is closed while it speaks.
 
 Never sent: your voice or other audio, screenshots while idle or paused, your files, passwords,

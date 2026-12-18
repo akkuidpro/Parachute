@@ -96,6 +96,7 @@ class Speaker:
         if not self.enabled or not text:
             return
         self.stop()
+        log.info("Speaking %d characters (%s)", len(text), language)
         try:
             self.runner(text, language)
         except Exception as e:
@@ -119,13 +120,15 @@ class Speaker:
                                name=self.voice.replace("'", "''"), culture=culture)
         proc = subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         with self._lock:
             self._proc = proc
         try:
-            proc.communicate(text.encode("utf-8"), timeout=60)
+            _, err = proc.communicate(text.encode("utf-8"), timeout=60)
+            if proc.returncode not in (0, None) and err:
+                log.info("Windows voice problem: %s", err.decode("utf-8", "replace").strip()[:200])
         except subprocess.TimeoutExpired:
             proc.kill()
         finally:

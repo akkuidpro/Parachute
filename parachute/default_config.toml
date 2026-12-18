@@ -109,7 +109,7 @@ save_failed_task_screenshots = false
 [voice]
 # Parachute talks back (short sentences) with the voices built into Windows. Made on this PC,
 # nothing is sent or downloaded. The microphone is closed while it speaks.
-enabled = false
+enabled = true
 speed = "normal"   # slow, normal or fast
 volume = 90        # 0 to 100
 name = ""          # a Windows voice name, empty = a voice in the language you spoke
