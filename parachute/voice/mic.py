@@ -12,9 +12,9 @@ log = logging.getLogger("parachute.voice")
 
 
 class Microphone:
-    def __init__(self, device: int | str | None = None, max_queue: int = 400):
+    def __init__(self, device: int | str | None = None, max_queue: int = 1000):
         self.device = device
-        self.frames: queue.Queue[bytes] = queue.Queue(maxsize=max_queue)  # ~12 s
+        self.frames: queue.Queue[bytes] = queue.Queue(maxsize=max_queue)  # ~30 s
         self._stream = None
 
     @property
@@ -53,6 +53,10 @@ class Microphone:
                 except queue.Empty:
                     break
             log.info("Microphone closed")
+
+    def backlog(self) -> int:
+        """Frames recorded but not read yet (each 30 ms)."""
+        return self.frames.qsize()
 
     def read(self, timeout: float = 0.2) -> bytes | None:
         try:

@@ -100,10 +100,10 @@ class Card(QWidget):
         row.addStretch(1)
         out = []
         for text, primary, fn in specs:
-            b = QPushButton(text)
+            from parachute.gui.motion import Button
+
+            b = Button(text, primary)
             b.setFont(theme.font(10, QFont.Weight.DemiBold))
-            b.setStyleSheet(theme.qss_button(primary))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(fn)
             row.addWidget(b)
             out.append(b)

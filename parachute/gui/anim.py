@@ -21,8 +21,20 @@ def _keep(widget, anim) -> None:
     widget._anim = anim
 
 
+def _still() -> bool:
+    from parachute.gui.motion import reduce_motion
+
+    return reduce_motion()
+
+
 def appear(widget, at: QPoint, *, slide: int = 8) -> None:
     """Show at `at`, fading in while sliding down a few pixels."""
+    if _still():  # Windows "Animation effects" is off
+        _keep(widget, None)
+        widget.move(at)
+        widget.setWindowOpacity(1.0)
+        widget.show()
+        return
     widget.setWindowOpacity(0.0)
     widget.move(at.x(), at.y() - slide)
     widget.show()
@@ -45,7 +57,10 @@ def appear(widget, at: QPoint, *, slide: int = 8) -> None:
 
 def vanish(widget, then: Callable[[], None] | None = None) -> None:
     """Fade out, then hide (and call `then`)."""
-    if not widget.isVisible():
+    if not widget.isVisible() or _still():
+        _keep(widget, None)
+        widget.hide()
+        widget.setWindowOpacity(1.0)
         if then:
             then()
         return
@@ -70,7 +85,7 @@ def glide(widget, to: QPoint) -> None:
     """Move smoothly (used when the stack of cards changes)."""
     if widget.pos() == to:
         return
-    if not widget.isVisible():
+    if not widget.isVisible() or _still():
         widget.move(to)
         return
     move = QPropertyAnimation(widget, b"pos", widget)

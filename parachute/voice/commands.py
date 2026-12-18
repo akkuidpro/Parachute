@@ -85,6 +85,31 @@ class CommandFilter:
         self.clock = clock
         self._armed_until = 0.0
 
+    @property
+    def armed(self) -> bool:
+        """A bare wake phrase was heard a moment ago: the next sentence is the command."""
+        return self.clock() < self._armed_until
+
+    def maybe_wake(self, text: str) -> bool:
+        """Lenient pre-check on the quick model's text: could this sentence hold the wake phrase
+        (or the pause phrase)? Near misses count, so the big model can still decide."""
+        words = normalize(text).split()
+        if not words:
+            return False
+        if self._strip_wake(words) is not None:
+            return True
+        if self.pause and self.pause.split()[0] in words:
+            return True
+        name = self.wakes[-1][0] if self.wakes else ""
+        head = words[:4]
+        if any(w == name or difflib.SequenceMatcher(None, w.removesuffix("'s"), name).ratio() >= 0.6 for w in head):
+            return True
+        for alt in self.alternates:
+            if " ".join(alt) in " ".join(words[: len(alt) + 2]):
+                return True
+        return any(len(p) > 1 and p[0] not in GREETING_SPELLINGS and _strip_prefix(words, p, 0.6) is not None
+                   for p in self.wakes)
+
     def _strip_wake(self, words: list[str]) -> list[str] | None:
         name = self.wakes[-1][0] if self.wakes else ""
         if len(words) >= 2 and words[0] in GREETING_SPELLINGS and _close(words[1], name):

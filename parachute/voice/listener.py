@@ -24,6 +24,12 @@ log = logging.getLogger("parachute.voice")
 PAUSED, LISTENING, ACTING = "paused", "listening", "acting"
 HEARD_YOU = "Yes? Say the command."   # LISTENING detail: the wake phrase was heard
 UNDERSTANDING = "Understanding…"      # LISTENING detail: the sentence is being transcribed
+RESTARTING = "Restarting the microphone…"  # LISTENING detail: the watchdog is reopening it
+MIC_PROBLEM = "Microphone problem"    # LISTENING detail: it could not be opened, retrying
+SILENT_MIC_S = 4.0   # an open microphone that delivers nothing this long is restarted
+MIC_RETRY_S = 3.0    # wait between attempts to open the microphone
+GATE_HEAD_S = 4.0    # the quick model reads this much of a finished sentence before the big one
+BACKLOG_FRAMES = 10  # skip the early check when this much audio waits (catch up first)
 
 # Early wake check while speaking: from 0.6 s of speech on, every 0.3 s, until 3 s.
 WAKE_FIRST_S, WAKE_EVERY_S, WAKE_UNTIL_S, WAKE_WINDOW_S = 0.35, 0.2, 3.0, 1.5
@@ -60,6 +66,9 @@ class Listener:
         self._woke = False
         self._checked_at = 0.0
         self._speech_t0 = 0.0
+        self._last_frame = time.monotonic()
+        self._mic_warned = False
+        self.restarts = 0
         self.mic = mic
         self.segmenter = segmenter
         self.transcribe = transcribe
@@ -128,39 +137,72 @@ class Listener:
             self.on_state(state, detail)
 
     def run(self) -> None:
+        """Never ends on its own until quit: a crash or a silent microphone is logged and the
+        microphone is simply opened again (the watchdog). The on-screen bar is only a display;
+        listening never depends on it."""
         try:
             while not self._quit.is_set():
-                if self._run_typed():
-                    continue
-                if not self._want.is_set():
-                    self.mic.close()
-                    self._set_state(PAUSED)
-                    self._changed.wait(0.5)
-                    self._changed.clear()
-                    continue
-                if not self.mic.is_open:
-                    self.segmenter.reset()
-                    try:
-                        self.mic.open()
-                    except Exception as e:  # no microphone, blocked by Windows privacy settings, ...
-                        log.warning("Microphone could not be opened: %s", e)
-                        self.notify(f"Microphone could not be opened: {e}. "
-                                    "Check Windows Settings > Privacy & security > Microphone.")
-                        self._want.clear()
-                        continue
-                    self._set_state(LISTENING)
-                frame = self.mic.read(0.2)
-                if frame is None:
-                    continue
-                audio = self.segmenter.push(frame)
-                if audio is not None:
-                    self.handle(audio)
-                    self._woke, self._checked_at = False, 0.0
-                elif getattr(self.segmenter, "active", False):
-                    self._early_wake()
+                try:
+                    self._step()
+                except Exception:
+                    log.exception("Listener hiccup: restarting the microphone")
+                    self._restart_mic()
+                    self._quit.wait(1.0)
         finally:
             self.mic.close()
             log.info("Listener stopped")
+
+    def _restart_mic(self) -> None:
+        self.restarts += 1
+        try:
+            self.mic.close()
+        except Exception as e:
+            log.debug("Closing the microphone failed: %s", e)
+        self._woke, self._checked_at = False, 0.0
+        if self._want.is_set():
+            self._set_state(LISTENING, RESTARTING)
+
+    def _step(self) -> None:
+        if self._run_typed():
+            return
+        if not self._want.is_set():
+            self.mic.close()
+            self._set_state(PAUSED)
+            self._changed.wait(0.5)
+            self._changed.clear()
+            return
+        if not self.mic.is_open:
+            self.segmenter.reset()
+            try:
+                self.mic.open()
+            except Exception as e:  # no microphone, blocked by Windows privacy settings, ...
+                log.warning("Microphone could not be opened: %s", e)
+                if not self._mic_warned:
+                    self._mic_warned = True
+                    self.notify(f"Microphone could not be opened: {e}. "
+                                "Check Windows Settings > Privacy & security > Microphone. Trying again…")
+                self._set_state(LISTENING, MIC_PROBLEM)
+                self._changed.wait(MIC_RETRY_S)  # try again; listening stays on
+                self._changed.clear()
+                return
+            self._mic_warned = False
+            self._last_frame = time.monotonic()
+            self._set_state(LISTENING)
+        frame = self.mic.read(0.2)
+        if frame is None:
+            if time.monotonic() - self._last_frame > SILENT_MIC_S:
+                log.warning("No sound data from the microphone for %.0fs: restarting it", SILENT_MIC_S)
+                self._restart_mic()
+            return
+        self._last_frame = time.monotonic()
+        if self._detail in (RESTARTING, MIC_PROBLEM):
+            self._set_state(LISTENING)
+        audio = self.segmenter.push(frame)
+        if audio is not None:
+            self.handle(audio)
+            self._woke, self._checked_at = False, 0.0
+        elif getattr(self.segmenter, "active", False):
+            self._early_wake()
 
     def _early_wake(self) -> None:
         """While you speak: as soon as the wake phrase is in, show "Listening…" (recording goes on)."""
@@ -170,7 +212,11 @@ class Listener:
         spoken = len(frames) * FRAME_S
         if spoken < 0.1:
             self._speech_t0 = time.monotonic()
-        if spoken < WAKE_FIRST_S or spoken > WAKE_UNTIL_S or spoken - self._checked_at < WAKE_EVERY_S:
+        every = max(WAKE_EVERY_S, 1.5 * self.spotter.last_seconds)  # never fall behind the microphone
+        if spoken < WAKE_FIRST_S or spoken > WAKE_UNTIL_S or spoken - self._checked_at < every:
+            return
+        backlog = getattr(self.mic, "backlog", None)
+        if backlog is not None and backlog() > BACKLOG_FRAMES:
             return
         self._checked_at = spoken
         window = b"".join(frames[: int(WAKE_WINDOW_S / FRAME_S)])
@@ -179,7 +225,24 @@ class Listener:
             log.info("Wake phrase heard after %.1fs of speech (quick check %.2fs)", spoken, self.spotter.last_seconds)
             self._set_state(LISTENING, HEARD_YOU)
 
+    def _worth_transcribing(self, audio: bytes) -> bool:
+        """Wake mode: the quick model reads the start of the sentence first. Without anything like
+        the name in it, the slow big model is skipped (it took 10 s per sentence and the microphone
+        fell behind). Lenient on purpose: a near miss still goes to the big model."""
+        if self.spotter is None or self._woke or self.filter.mode != "wake" or self.filter.armed:
+            return True
+        text = self.spotter.text(audio[: int(GATE_HEAD_S * 32000)])
+        if text is None:
+            return True  # the quick check failed: let the big model decide
+        if self.filter.maybe_wake(text):
+            return True
+        log.info("Sentence ignored: no wake word in it (quick check %.2fs)", self.spotter.last_seconds)
+        return False
+
     def handle(self, audio: bytes) -> None:
+        if not self._worth_transcribing(audio):
+            self._set_state(LISTENING)
+            return
         if self._woke:
             self._set_state(LISTENING, UNDERSTANDING)
         started, seconds = time.monotonic(), len(audio) / 32000

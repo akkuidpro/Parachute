@@ -25,16 +25,20 @@ class WakeSpotter:
         self.filter = command_filter
         self.last_seconds = 0.0
 
-    def heard_wake(self, pcm16: bytes) -> bool:
+    def text(self, pcm16: bytes) -> str | None:
+        """What the quick model hears, or None when it failed."""
         started = time.monotonic()
         try:
-            text = self.transcribe(pcm16)
+            return self.transcribe(pcm16)
         except Exception as e:
             log.debug("Wake check failed: %s", e)
-            return False
+            return None
         finally:
             self.last_seconds = time.monotonic() - started
-        words = normalize(text).split()
+
+    def heard_wake(self, pcm16: bytes) -> bool:
+        text = self.text(pcm16)
+        words = normalize(text or "").split()
         return bool(words) and self.filter._strip_wake(words) is not None
 
 

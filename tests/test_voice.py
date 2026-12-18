@@ -281,16 +281,21 @@ def test_pausing_stops_a_running_task():
     assert not h.listener.listening_wanted
 
 
-def test_microphone_error_pauses_and_tells_user():
+def test_microphone_error_tells_user_and_keeps_trying(monkeypatch):
+    from parachute.voice import listener as lmod
+
+    monkeypatch.setattr(lmod, "MIC_RETRY_S", 0.01)
     h = Harness([])
+    tries = []
 
     def broken():
+        tries.append(1)
         raise OSError("no input device")
 
     h.mic.open = broken
-    h.run_until(lambda: h.notes)
-    assert "Microphone could not be opened" in h.notes[0]
-    assert not h.listener.listening_wanted
+    h.run_until(lambda: len(tries) >= 3)
+    assert len(h.notes) == 1 and "Microphone could not be opened" in h.notes[0]  # told once
+    assert h.listener.listening_wanted  # still listening: it keeps trying
 
 
 def test_wait_for_cancel():
@@ -503,3 +508,71 @@ def test_wake_is_checked_early_and_often():
     from parachute.voice import listener
 
     assert listener.WAKE_FIRST_S <= 0.4 and listener.WAKE_EVERY_S <= 0.25
+
+
+def test_five_tasks_in_a_row_keep_listening():
+    said = [f"hey sky task number {i}" for i in range(5)]
+    h = Harness(said)
+    h.run_until(lambda: len(h.tasks) == 5)
+    assert h.tasks == [f"task number {i}" for i in range(5)]
+    assert h.mic.opened >= 5  # the microphone came back after every task
+
+
+def test_a_crash_while_listening_does_not_stop_listening():
+    h = Harness(["hey sky first", "hey sky second"])
+    original = h.listener.handle
+    crashed = []
+
+    def handle(audio):
+        if not crashed:
+            crashed.append(1)
+            h.texts.pop(0)
+            raise RuntimeError("boom")  # an unexpected error anywhere in handling a sentence
+        original(audio)
+
+    h.listener.handle = handle
+    h.run_until(lambda: h.tasks, timeout=5)
+    assert h.tasks == ["second"]
+    assert h.listener.restarts == 1
+
+
+def test_a_silent_microphone_is_restarted(monkeypatch):
+    from parachute.voice import listener as lmod
+
+    monkeypatch.setattr(lmod, "SILENT_MIC_S", 0.05)
+    h = Harness([])
+    h.run_until(lambda: h.mic.opened >= 3)
+    assert h.listener.restarts >= 2 and h.listener.listening_wanted
+    assert any(d == lmod.RESTARTING for _, d in h.states)
+
+
+def test_quick_check_skips_the_slow_model_for_other_speech():
+    from parachute.voice.wake import WakeSpotter
+
+    h = Harness(["what's for dinner", "hey sky open notepad"])
+    quick_texts = ["what's for dinner", "hey sky open notepad"]
+    big = []
+    real = h.transcribe
+
+    def counting(audio):
+        big.append(1)
+        return real(audio)
+
+    h.listener.transcribe = counting
+    h.texts = ["hey sky open notepad"]  # the big model only ever sees the real command
+    h.listener.spotter = WakeSpotter(lambda pcm: quick_texts.pop(0) if quick_texts else "", h.listener.filter)
+    h.listener._early_wake = lambda: None  # only the end-of-sentence check here
+    h.run_until(lambda: h.tasks)
+    assert h.tasks == ["open notepad"] and len(big) == 1
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("hey sky open zen", True), ("hey skye open zen", True), ("sky open zen", True), ("hey ski open", True),
+    ("this guy open zen", True), ("pause listening", True),
+    ("what's for dinner tonight", False), ("the weather is nice", False), ("", False),
+])
+def test_lenient_wake_precheck(text, ok):
+    from parachute.voice.commands import CommandFilter
+
+    f = CommandFilter("wake", "hey sky", "pause listening", alternates="this guy, hey guy")
+    assert f.maybe_wake(text) is ok

@@ -448,3 +448,47 @@ def test_tray_settings_opens_the_window(qapp):
     app._settings.finish(None)
     assert app._settings is None
     app.tray.hide()
+
+
+def test_top_line_shows_the_true_state(qapp):
+    from parachute.gui.pill import EdgeDot
+
+    dot = EdgeDot()
+    dot.set_tone("restarting")
+    assert dot.tone == "restarting"
+    dot.set_tone("nonsense")
+    assert dot.tone == "restarting"
+    dot.appear()
+    assert dot._timer.isActive() or __import__("parachute.gui.motion", fromlist=["x"]).reduce_motion()
+    dot.disappear()
+    assert not dot._timer.isActive()
+
+
+def test_buttons_animate_on_hover_and_respect_reduce_motion(qapp, monkeypatch):
+    from PySide6.QtCore import QEvent
+
+    from parachute.gui import motion
+
+    b = motion.Button("Save", True)
+    b.event(QEvent(QEvent.Type.Enter))
+    assert b.hover.anim.duration() == motion.HOVER_MS or b.hover.value == 1
+    monkeypatch.setenv("PARACHUTE_REDUCE_MOTION", "1")
+    motion.reduce_motion.cache_clear()
+    try:
+        b2 = motion.Button("Cancel")
+        b2.event(QEvent(QEvent.Type.Enter))
+        assert b2.hover.value == 1.0  # jumps straight to the end, no animation
+        b2.event(QEvent(QEvent.Type.Leave))
+        assert b2.hover.value == 0.0
+    finally:
+        motion.reduce_motion.cache_clear()
+
+
+def test_settings_fields_get_hover_effects(qapp):
+    from parachute import config
+    from parachute.gui.motion import FieldHover
+    from parachute.gui.settings import SettingsCard
+
+    card = SettingsCard(config.Config())
+    assert any(isinstance(c, FieldHover) for c in card.model.children())
+    assert any(isinstance(c, FieldHover) for c in card.sense.children())

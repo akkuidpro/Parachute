@@ -46,7 +46,10 @@ class Pill(QWidget):
         self.phase = 0.0
         self.wanted = False
         self._timer = QTimer(self, interval=33, timeout=self._tick)
-        self._timer.start()
+        from parachute.gui.motion import reduce_motion
+
+        if not reduce_motion():
+            self._timer.start()
         self._heard_timer = QTimer(self, singleShot=True, timeout=self._heard_expired)
 
     # --- content -------------------------------------------------------------
@@ -159,9 +162,13 @@ class Pill(QWidget):
 
 
 class EdgeDot(QWidget):
-    """A tiny soft-blue line at the top edge of the screen: "listening, bar hidden"."""
+    """A tiny line at the top edge of the screen that always tells the true state while the bar is
+    hidden: blue and gently pulsing = listening, amber = restarting the microphone,
+    red = microphone problem (still retrying)."""
 
     SIZE = (34, 12)
+    TONES = {"listening": QColor(56, 132, 255), "restarting": QColor(234, 160, 40), "problem": QColor(220, 60, 60)}
+    PULSE_S = 2.4
 
     def __init__(self):
         super().__init__(None, FLAGS)
@@ -169,9 +176,21 @@ class EdgeDot(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedSize(*self.SIZE)
         self.wanted = False
+        self.tone = "listening"
+        self.phase = 0.0
+        self._timer = QTimer(self, interval=50, timeout=self._tick)  # 20 fps on a tiny widget: cheap
+
+    def set_tone(self, tone: str) -> None:
+        if tone in self.TONES and tone != self.tone:
+            self.tone = tone
+            self.update()
 
     def appear(self) -> None:
+        from parachute.gui.motion import reduce_motion
+
         self.wanted = True
+        if not reduce_motion() and not self._timer.isActive():
+            self._timer.start()
         if self.isVisible() and self.windowOpacity() >= 1.0:
             return
         from PySide6.QtGui import QGuiApplication
@@ -181,7 +200,12 @@ class EdgeDot(QWidget):
 
     def disappear(self) -> None:
         self.wanted = False
+        self._timer.stop()
         anim.vanish(self)
+
+    def _tick(self) -> None:
+        self.phase = (self.phase + 0.05 * 2 * math.pi / self.PULSE_S) % (2 * math.pi)
+        self.update()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -191,6 +215,10 @@ class EdgeDot(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(56, 132, 255, 200))
-        p.drawRoundedRect(QRectF(5, 2, self.width() - 10, 4), 2, 2)
+        c = QColor(self.TONES[self.tone])
+        pulse = 0.5 + 0.5 * math.sin(self.phase)  # 0..1, slow
+        c.setAlpha(int(150 + 80 * pulse))
+        inset = 5 - 2 * pulse  # the line breathes a little wider
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(inset, 2, self.width() - 2 * inset, 4), 2, 2)
         p.end()

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, 
 
 from parachute import config
 from parachute.gui import theme
+from parachute.gui.motion import Button, add_hover
 from parachute.gui.popups import Card
 
 FIELD_QSS = ("QLineEdit,QComboBox,QSpinBox{border:1px solid rgba(24,28,38,0.14);border-radius:9px;"
@@ -195,8 +196,7 @@ class SettingsCard(Card):
         acc.setWordWrap(True)
         acc.setStyleSheet("color:#606878;background:transparent")
         account.addWidget(acc, 1)
-        self.sign_out_button = QPushButton("Sign out")
-        self.sign_out_button.setStyleSheet(theme.qss_button(False))
+        self.sign_out_button = Button("Sign out")
         self.sign_out_button.setFont(theme.font(9.5, QFont.Weight.DemiBold))
         self.sign_out_button.clicked.connect(lambda: self.finish("sign out"))
         self.sign_out_button.setVisible(bool(signed_in))
@@ -206,6 +206,8 @@ class SettingsCard(Card):
                    8.5, soft=True)
         self.restart_note = self.label("", 9, soft=True)
         self.buttons(("Cancel", False, lambda: self.finish(None)), ("Save", True, self._save))
+        add_hover(self.name, self.mode, self.permission, self.countdown, self.microphone, self.model,
+                  self.language, self.sense, self.debug)
         for w in (self.name, self.microphone, self.model, self.language):
             (w.textChanged if isinstance(w, QLineEdit) else w.currentIndexChanged).connect(self._update_restart)
         self._update_restart()
