@@ -114,13 +114,7 @@ class Card(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(12, 10, -12, -14)
-        for i, a in enumerate((22, 14, 7)):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(15, 23, 42, a))
-            p.drawRoundedRect(r.adjusted(-2 - i * 2, -1 - i, 2 + i * 2, 4 + i * 2), RADIUS + i * 2, RADIUS + i * 2)
-        p.setBrush(theme.CARD)
-        p.setPen(QPen(QColor(24, 28, 38, 18), 1))
-        p.drawRoundedRect(r, RADIUS, RADIUS)
+        theme.paint_glass(p, r, RADIUS)
         self.paint_extra(p, r)
         p.end()
 

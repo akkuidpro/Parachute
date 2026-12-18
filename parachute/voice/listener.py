@@ -105,6 +105,11 @@ class Listener:
         log.info("Listening %s%s", "on" if on else "paused", f" ({why})" if why else "")
         self._changed.set()
 
+    def stop_task(self, why: str = "") -> None:
+        """Stop the running task (the round stop button). Listening stays on."""
+        log.info("Stopping the task%s", f" ({why})" if why else "")
+        self._stop_task.set()
+
     def toggle(self, why: str = "") -> None:
         self.set_listening(not self.listening_wanted, why)
 

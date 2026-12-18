@@ -157,10 +157,10 @@ def test_cards_stack_under_the_bar_without_overlap(qapp):
                 and card.pos() == popups.Stack.target(card) and toast.pos() == popups.Stack.target(toast))
 
     assert pump(qapp, settled)
-    bar_bottom = app.pill.y() + 10 + 48
-    assert card.y() + 10 > bar_bottom                       # card's visible top under the bar
+    bar_bottom = app.pill.bottom()
+    assert card.y() + 10 >= bar_bottom                      # card's visible top under the bar
     assert toast.y() + 10 > card.y() + card.height() - 14   # toast under the card
-    assert card.width() == toast.width() == app.pill.width() + 4  # same visible width (440)
+    assert card.width() == toast.width() == popups.WIDTH  # same visible width
     card.finish(False)
     assert pump(qapp, lambda: toast.pos() == popups.Stack.target(toast) and card not in popups.Stack.open)
     toast.finish(None)
@@ -250,9 +250,9 @@ def test_worker_threads_get_plain_window_handles(qapp):
         t.start()
         t.join(2)
         assert all(isinstance(h, int) and h for h in out["h"])
-        assert len(out["h"]) == 4  # bar, edge line, quick panel, message
+        assert len(out["h"]) == 5  # bar, stop button, edge dot, quick panel, message
         app._toast.finish(None)
-        assert len(app.overlay_handles()) == 3
+        assert len(app.overlay_handles()) == 4
         from parachute.gui import win
 
         with win.hidden(out["h"]):  # off Windows a no-op, must not touch Qt

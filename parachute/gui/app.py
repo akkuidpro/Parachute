@@ -210,7 +210,9 @@ class ParachuteApp(QObject):
         self.panel = QuickPanel()
         self.panel.submitted.connect(self._panel_command)
         self.panel.toggled.connect(self._panel_toggle)
-        self._handles = [int(self.pill.winId()), int(self.dot.winId()), int(self.panel.winId())]
+        self.pill.stop.clicked.connect(self._stop_clicked)
+        self._stop_handle = int(self.pill.stop.winId())
+        self._handles = [int(self.pill.winId()), int(self.dot.winId()), int(self.panel.winId()), self._stop_handle]
         self.hover = HoverWatch(self.dot, self._panel_allowed, self._open_panel)
         from parachute.gui.notes import Board
 
@@ -368,6 +370,11 @@ class ParachuteApp(QObject):
         except Exception:
             log.exception("Overlay update failed")
 
+    def _stop_clicked(self) -> None:
+        if self.listener:
+            self.listener.stop_task("stop button")
+        self.pill.set_status("acting", "Stopping…", "")
+
     # --- quick panel (hover over the line at the top) ------------------------------
     def _panel_allowed(self) -> bool:
         from parachute.gui import popups
@@ -471,6 +478,13 @@ class ParachuteApp(QObject):
         from parachute.gui import win
 
         hit = win.window_at(x, y)
+        if hit and hit == self._stop_handle:
+            # The agent clicks where our stop button sits (it cannot see it): step it aside briefly.
+            gone = threading.Event()
+            self.invoker.post(lambda: (self.pill.stop.hide(), gone.set()))
+            gone.wait(1.0)
+            self.invoker.post(lambda: QTimer.singleShot(1500, self.pill._place_stop))
+            return
         if hit and win.owned_by_us(hit) and hit not in self._handles:
             # A Parachute card is under the click: put it away so the click reaches the app.
             log.warning("A Parachute card was under the click at (%d, %d); closing it first", x, y)

@@ -209,16 +209,14 @@ class QuickPanel(QWidget):
         r = QRectF(full.center().x() - w / 2, MARGIN, w, h)
         radius = min(18.0, h / 2)
         alpha = max(0.0, min(1.0, g * 1.6))
-        for i, a in enumerate((20, 12, 6)):
+        if g <= 0.15:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(15, 23, 42, int(a * alpha)))
-            p.drawRoundedRect(r.adjusted(-1 - i, 1, 1 + i, 2 + i * 2), radius + i, radius + i)
-        bg = QColor(theme.CARD)
-        bg.setAlpha(int(bg.alpha() * alpha + 200 * (1 - alpha)))
-        line = QColor(56, 132, 255)
-        p.setBrush(bg if g > 0.15 else line)
-        p.setPen(QPen(QColor(24, 28, 38, int(20 * alpha)), 1))
-        p.drawRoundedRect(r, radius, radius)
+            p.setBrush(QColor(56, 132, 255))
+            p.drawRoundedRect(r, radius, radius)
+        else:
+            p.setOpacity(alpha)
+            theme.paint_glass(p, r, radius)
+            p.setOpacity(1.0)
         p.end()
 
 

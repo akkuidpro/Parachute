@@ -104,13 +104,7 @@ class Note(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(12, 10, -12, -14)
-        for i, a in enumerate((22, 14, 7)):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(15, 23, 42, a))
-            p.drawRoundedRect(r.adjusted(-2 - i * 2, -1 - i, 2 + i * 2, 4 + i * 2), 18 + i * 2, 18 + i * 2)
-        p.setBrush(theme.CARD)
-        p.setPen(QPen(QColor(24, 28, 38, 18), 1))
-        p.drawRoundedRect(r, 18, 18)
+        theme.paint_glass(p, r, 18)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.ACCENT)  # a thin blue edge on the left: "from Parachute"
         p.drawRoundedRect(QRectF(r.left() + 8, r.top() + 18, 3, r.height() - 36), 1.5, 1.5)
