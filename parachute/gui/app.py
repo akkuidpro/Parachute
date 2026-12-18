@@ -13,7 +13,7 @@ import sys
 import threading
 from typing import Callable
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -113,8 +113,11 @@ class GuiListenApp(ListenApp):
         self.ui.invoker.post(show)
 
     def on_step(self, n: int, text: str) -> None:
-        if not text.startswith("   "):
-            self.ui.invoker.post(lambda: self.ui.show_step(n, text))
+        pass  # the bar shows on_phase instead: plain words, always moving
+
+    def on_phase(self, n: int, text: str, command: str) -> None:
+        limit = getattr(self.agent, "max_steps", 25)
+        self.ui.invoker.post(lambda: self.ui.show_phase(n, limit, text, command))
 
     def preview(self, command: str, stopped) -> bool:
         from parachute.ui.keys import EscWatcher
@@ -185,7 +188,13 @@ class ParachuteApp(QObject):
         self._worker = None
         # Window handles are created here, on the GUI thread. Worker threads only ever get these
         # plain numbers (a worker creating a window handle froze the app after "Do it now").
-        self._handles = [int(self.pill.winId()), int(self.dot.winId())]
+        from parachute.gui.panel import HoverWatch, QuickPanel
+
+        self.panel = QuickPanel()
+        self.panel.submitted.connect(self._panel_command)
+        self.panel.toggled.connect(self._panel_toggle)
+        self._handles = [int(self.pill.winId()), int(self.dot.winId()), int(self.panel.winId())]
+        self.hover = HoverWatch(self.dot, self._panel_allowed, self._open_panel)
         self._toast_handle = 0
         self.hang = HangWatch()
         self._make_tray()
@@ -277,8 +286,9 @@ class ParachuteApp(QObject):
             self.pill.disappear()
             self.dot.disappear()
         elif state == ACTING:
+            self.panel.close_panel()  # never in the way (or holding the keyboard) during a task
             self.tray.setToolTip(f"Parachute: working on “{detail}”")
-            self.pill.set_status("acting", "Working", detail)
+            self.pill.set_status("acting", "Starting…", detail)
             self.dot.disappear()
             self._safe(self._clear_cards)  # old messages go away when a task starts
             self.pill.appear()
@@ -325,9 +335,44 @@ class ParachuteApp(QObject):
         except Exception:
             log.exception("Overlay update failed")
 
-    def show_step(self, n: int, text: str) -> None:
+    # --- quick panel (hover over the line at the top) ------------------------------
+    def _panel_allowed(self) -> bool:
+        from parachute.gui import popups
+
+        if self.listener is None or self.listener.state == ACTING:
+            return False
+        return not any(not isinstance(c, popups.Toast) for c in popups.Stack.open)
+
+    def _panel_state_text(self) -> tuple[str, bool]:
+        on = bool(self.listener and self.listener.listening_wanted)
+        if not on:
+            return "Paused · microphone off", False
+        mode = self.listen_app.filter.mode if self.listen_app else "wake"
+        name = self.cfg.listening.wake_phrase
+        return (f"Listening for “{name}”" if mode == "wake" else "Listening to everything"), True
+
+    def _open_panel(self) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QGuiApplication
+
+        text, on = self._panel_state_text()
+        self.panel.set_state(text, on)
+        self.panel.set_recent(getattr(self.listen_app, "recent", []) if self.listen_app else [])
+        geo = QGuiApplication.primaryScreen().geometry()
+        self.panel.open_at(QPoint(geo.center().x(), geo.top()))
+
+    def _panel_command(self, command: str) -> None:
+        if self.listener:
+            self.listener.submit(command)
+
+    def _panel_toggle(self) -> None:
+        if self.listener:
+            self.listener.toggle("panel")
+            QTimer.singleShot(150, lambda: self.panel.set_state(*self._panel_state_text()))
+
+    def show_phase(self, n: int, limit: int, text: str, command: str) -> None:
         if self.pill.state == "acting":
-            self.pill.set_status("acting", self.pill.text, f"Step {n} · {text}")
+            self.pill.set_status("acting", f"{text}…", f"Step {n} of up to {limit} · {command}")
 
     def toast(self, text: str, kind: str = "info") -> None:
         from parachute.gui.popups import Toast
@@ -896,6 +941,26 @@ def _migrate_settings(cfg: config.Config, path) -> None:
             log.warning("Could not update the countdown setting: %s", e)
 
 
+def _prefer_quick_model(cfg: config.Config, path) -> None:
+    """Once: the big speech model took about 10 s per sentence on a laptop CPU. Switch to the
+    quick one (already on this PC) one time; Settings can switch back to Best."""
+    from parachute.voice import transcribe
+
+    marker = paths.data_dir() / "switched-to-quick-model"
+    if marker.exists() or cfg.listening.whisper_model not in ("large-v3-turbo", "turbo"):
+        return
+    if not transcribe.is_downloaded("small"):
+        return
+    try:
+        config.set_value("listening", "whisper_model", "small", path)
+        cfg.listening.whisper_model = "small"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1", encoding="utf-8")
+        log.info("Speech model switched once from large-v3-turbo to small (much faster on this PC)")
+    except Exception as e:
+        log.warning("Could not switch the speech model: %s", e)
+
+
 def build_info() -> str:
     from parachute import __version__
 
@@ -974,6 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
     logging_setup.setup(cfg.logging.level, paths.log_file(), console=False)
     install_crash_logging()
     _migrate_settings(cfg, path)
+    _prefer_quick_model(cfg, path)
     log.info("Parachute app starting (%s)", build_info())
     args = argv if argv is not None else sys.argv[1:]
     if "--selftest-capture" in args:

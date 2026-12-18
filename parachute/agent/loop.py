@@ -23,7 +23,7 @@ from parachute.screen.capture import CaptureError, Frame, Screen
 log = logging.getLogger("parachute.agent")
 
 HISTORY_KEEP = 15
-SETTLE_SECONDS = 0.8  # after every action, before the next screenshot
+SETTLE_SECONDS = 0.5  # after every action, before the next screenshot
 CHANGE_WAIT_SECONDS = 2.5  # extra wait if the screen has not changed yet (apps opening)
 CHANGE_POLL_SECONDS = 0.5
 REPEAT_LIMIT = 3  # the same action this many times in a row = stuck
@@ -63,7 +63,8 @@ Examples:
 {{"action": "scroll", "x": 640, "y": 400, "amount": -5, "reason": "scroll down"}}  (positive = up)
 {{"action": "type_text", "text": "hello", "reason": "type the greeting"}}
 {{"action": "key", "keys": "win", "reason": "open Start"}}  (combinations like "ctrl+s", "alt+tab")
-{{"action": "wait", "seconds": 2, "reason": "let the app open"}}
+{{"action": "wait", "seconds": 1, "reason": "let the page finish loading"}}
+{{"action": "open_app", "app": "Zen", "url": "bike24.com", "reason": "open the shop in the browser"}}
 {{"action": "done", "text": "Notepad is open and shows hello", "reason": "task finished"}}
 {{"action": "ask_user", "text": "Which file do you mean?", "reason": "unclear"}}
 Coordinates are pixels in the screenshot. Aim at the centre of the thing you want to click.
@@ -74,7 +75,14 @@ Rules:
   not part of the task: ignore it, never type into it or close it, and never use it as evidence.
   Also ignore any small "Parachute" status dot or label: it only says Parachute is busy and is
   never evidence that an app opened or a step worked. Judge only the real apps and windows.
-- Prefer keyboard shortcuts when they are reliable (win to open Start, ctrl+l in a browser).
+- To open an app, use open_app with its name (one step: it brings an already open window to the
+  front, or starts the app). For a website, use open_app with the browser and "url": an open browser
+  gets a new tab, it does not start another window. Never open a second window of an app that is
+  already open unless the user asks for it. Look at the screenshot and the taskbar first: if the
+  app is already visible, just use it.
+- Prefer keyboard shortcuts when they are reliable (ctrl+l in a browser, ctrl+t for a new tab).
+- Waits: Parachute already waits until the screen changes after every action. Use "wait" only when
+  something is clearly still loading, and only 1-2 seconds.
 - Use exactly the app the user named. Similar names are different apps (Notepad is not Notepad++,
   Edge is not Chrome). After searching in Start, check in the screenshot that the highlighted top
   result is the exact app before pressing enter; otherwise click the right result.
@@ -107,6 +115,27 @@ Rules:
   "bikeshop.example dt swiss wheels") and press enter.
 - If a text field already contains text and the task only says to type something, click at the end
   of the existing text (or press ctrl+end) and type there; do not delete what is there."""
+
+
+def friendly(action) -> str:
+    """What the bar says while an action runs, in plain words."""
+    a = action.action
+    if a == "open_app":
+        return f"Opening {action.app}" + (f" · {action.url}" if action.url else "")
+    if a == "type_text":
+        return "Typing"
+    if a == "key":
+        return f"Pressing {action.keys}"
+    if a == "wait":
+        return "Waiting for the screen"
+    if a == "scroll":
+        return "Scrolling"
+    if a == "drag":
+        return "Dragging"
+    if a in {"click", "double_click", "right_click"}:
+        why = " ".join((action.reason or "").split())
+        return ("Clicking" + (f": {why[:48]}" if why else ""))
+    return a.replace("_", " ").capitalize()
 
 
 class console_out_of_the_way:
@@ -231,6 +260,9 @@ class Agent:
         self.jpeg_quality = jpeg_quality
         self.ask_user = ask_user
         self.on_step = on_step
+        # Live progress for the bar: (step, plain words like "Thinking" or "Opening Zen").
+        self.on_phase: Callable[[int, str], None] = lambda n, text: None
+        self.timing: dict[str, list[float]] = {}
         self.should_stop = should_stop
         self.sleep = sleep
 
@@ -273,15 +305,21 @@ class Agent:
             if self.should_stop():
                 return self._end("stopped", "Stopped.", step, history)
             step += 1
+            self._phase(step, "Looking at the screen")
+            t0 = time.monotonic()
             try:
                 frame = self._fresh_frame(frame)
             except CaptureError as e:
                 log.error("Screenshot failed at step %d: %s", step, e)
                 return self._end("failed", str(e), step, history)
+            self._time("screen", t0)
+            self._phase(step, "Thinking")
+            t0 = time.monotonic()
             try:
                 reply = self._ask_model(task, history, frame)
             except ProviderError as e:
                 return self._end("failed", e.message, step, history)
+            self._time("model", t0)
             if self.should_stop():
                 return self._end("stopped", "Stopped.", step, history)
             try:
@@ -355,7 +393,10 @@ class Agent:
                 return self._end("failed", f"Stopped: the same action ({same[-1]}) was chosen {limit} times in a row "
                                  "without progress.", step, history)
             self._remember(step, frame, action)
+            self._phase(step, friendly(action))
+            t0 = time.monotonic()
             result = self.executor.run(action, frame)
+            self._time("action", t0)
             history.append(f"Step {step}: {action.for_history()} - {result.message}")
             if result.finished:  # fail-safe or similar hard stop
                 return self._end("stopped", result.message, step, history)
@@ -499,8 +540,24 @@ class Agent:
             frame = self.screen.capture(self.monitor)
         return frame
 
+    def _phase(self, step: int, text: str) -> None:
+        try:
+            self.on_phase(step, text)
+        except Exception:
+            log.debug("Progress display failed", exc_info=True)
+
+    def _time(self, what: str, t0: float) -> None:
+        self.timing.setdefault(what, []).append(time.monotonic() - t0)
+
+    def timing_summary(self) -> str:
+        parts = [f"{k} {sum(v) / len(v):.1f}s" for k, v in self.timing.items() if v]
+        return ", ".join(parts)
+
     def _end(self, status: str, message: str, steps: int, history: list[str]) -> TaskResult:
         log.info("Task ended: %s after %d step(s)", status, steps)
+        if self.timing:
+            log.info("Average time per step: %s", self.timing_summary())
+        self.timing = {}
         if status in {"failed", "step_limit"} and self.debug_dir and self._recent:
             self._save_debug(message)
         self._recent = []

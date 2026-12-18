@@ -250,9 +250,9 @@ def test_worker_threads_get_plain_window_handles(qapp):
         t.start()
         t.join(2)
         assert all(isinstance(h, int) and h for h in out["h"])
-        assert len(out["h"]) == 3  # bar, edge line, message
+        assert len(out["h"]) == 4  # bar, edge line, quick panel, message
         app._toast.finish(None)
-        assert len(app.overlay_handles()) == 2
+        assert len(app.overlay_handles()) == 3
         from parachute.gui import win
 
         with win.hidden(out["h"]):  # off Windows a no-op, must not touch Qt
@@ -492,3 +492,39 @@ def test_settings_fields_get_hover_effects(qapp):
     card = SettingsCard(config.Config())
     assert any(isinstance(c, FieldHover) for c in card.model.children())
     assert any(isinstance(c, FieldHover) for c in card.sense.children())
+
+
+def test_hover_panel_opens_only_when_allowed_and_sends_typed_commands(qapp):
+    from parachute.gui.panel import QuickPanel
+
+    cfg = config.Config()
+    app = ParachuteApp(qapp, cfg)
+
+    class L:
+        state = "listening"
+        listening_wanted = True
+        sent = []
+
+        def submit(self, c):
+            self.sent.append(c)
+
+    app.listener = L()
+    assert app._panel_allowed()
+    app._open_panel()
+    assert app.panel.is_open
+    app.panel.edit.setText("open notepad")
+    app.panel._send()
+    assert L.sent == ["open notepad"] and not app.panel.is_open
+    L.state = "acting"
+    assert not app._panel_allowed()  # never during a task
+    p = QuickPanel()
+    p.set_recent(["open zen", "search for dt swiss wheels"])
+    assert len(p._chips) == 2 and p.height() > 100
+
+
+def test_bar_shows_live_progress_words(qapp):
+    cfg = config.Config()
+    app = ParachuteApp(qapp, cfg)
+    app.pill.set_status("acting", "Starting…", "open zen")
+    app.show_phase(3, 25, "Opening Zen", "open zen")
+    assert app.pill.text == "Opening Zen…" and app.pill.sub.startswith("Step 3 of up to 25")

@@ -221,7 +221,7 @@ def test_failsafe_reported(screen):
 
 def test_tool_schema_lists_all_actions():
     assert set(ACTION_TOOL["parameters"]["properties"]["action"]["enum"]) == {
-        "click", "double_click", "right_click", "move", "drag", "scroll", "type_text", "key", "wait", "done", "ask_user"}
+        "click", "double_click", "right_click", "move", "drag", "scroll", "type_text", "key", "wait", "open_app", "done", "ask_user"}
 
 
 # ---------------------------------------------------------------------- CLI
@@ -375,3 +375,63 @@ def test_real_pointer_glides_smoothly_before_a_click():
     assert xs == sorted(xs) and moves[-1][1:] == (500, 400)
     assert inp.log[-1] == ("click", "left", 1)
     assert 0.3 <= sum(slept) <= 0.8  # glide plus the short hover pause
+
+
+class FakeWindows:
+    def __init__(self, open_apps):
+        self.open = list(open_apps)
+        self.fronted = []
+
+    def find(self, name):
+        from parachute.screen.windows import Window, pick
+
+        return pick([Window(i + 1, t, e) for i, (t, e) in enumerate(self.open)], name)
+
+    def bring_to_front(self, hwnd):
+        self.fronted.append(hwnd)
+        return True
+
+
+def test_open_app_reuses_an_open_browser_with_a_new_tab():
+    inp, wins = FakeInput(), FakeWindows([("Bike24 – Zen Browser", "zen")])
+    ex = Executor(inp, sleep=lambda s: None, windows=wins)
+    res = ex.run(parse_action({"action": "open_app", "app": "Zen Browser", "url": "velofactory.ch", "reason": "r"}, None), None)
+    assert res.ok and "already open" in res.message and "new tab" in res.message
+    assert wins.fronted == [1]
+    assert inp.log == [("hotkey", ["ctrl", "t"]), ("type", "velofactory.ch"), ("hotkey", ["enter"])]
+    assert ("hotkey", ["win"]) not in inp.log  # no second browser window
+
+
+def test_open_app_starts_the_app_only_when_it_is_not_open():
+    inp, wins = FakeInput(), FakeWindows([("Document - Word", "winword")])
+    ex = Executor(inp, sleep=lambda s: None, windows=wins)
+    res = ex.run(parse_action({"action": "open_app", "app": "OneNote", "reason": "r"}, None), None)
+    assert "started OneNote" in res.message and wins.fronted == []
+    assert inp.log == [("hotkey", ["win"]), ("type", "OneNote"), ("hotkey", ["enter"])]
+
+
+def test_finding_open_windows():
+    from parachute.screen.windows import Window, pick
+
+    wins = [Window(1, "Parachute", "parachute"), Window(2, "Google - Mozilla Firefox", "firefox"),
+            Window(3, "Notes about Zen - Notepad", "notepad"), Window(4, "Personal - OneNote", "onenote")]
+    assert pick(wins, "Zen") is None  # a page title mentioning Zen is not the Zen browser
+    assert pick(wins, "Firefox").hwnd == 2
+    assert pick(wins, "onenote").hwnd == 4
+    assert pick(wins, "Microsoft Edge") is None
+
+
+def test_waits_are_kept_short():
+    from parachute.screen.actions import WAIT_CAP
+
+    inp, slept = FakeInput(), []
+    ex = Executor(inp, sleep=slept.append, windows=FakeWindows([]))
+    ex.run(parse_action({"action": "wait", "seconds": 8, "reason": "r"}, None), None)
+    assert sum(slept) <= WAIT_CAP + 0.01
+
+
+def test_instructions_say_never_open_a_second_window():
+    from parachute.agent.loop import instructions
+
+    text = instructions(1280, 720, "")
+    assert "Never open a second window of an app that is" in text and "open_app" in text

@@ -10,7 +10,8 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from parachute.gui import anim, theme, win
@@ -21,7 +22,7 @@ PAD = 10
 ORB = 26
 MARGIN = 10     # room for the soft shadow
 TOP = 10        # distance from the top of the screen
-HEARD_HIDE_S = 10.0  # "Listening…" after the wake phrase goes away if no command follows
+HEARD_HIDE_S = 30.0  # "Listening…" after the wake phrase goes away if no command follows
 
 FLAGS = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool
          | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.WindowTransparentForInput)
@@ -45,6 +46,7 @@ class Pill(QWidget):
         self.state = "listening"  # listening | heard | acting
         self.phase = 0.0
         self.wanted = False
+        self._old_text, self._swap_t = "", 1.0
         self._timer = QTimer(self, interval=33, timeout=self._tick)
         from parachute.gui.motion import reduce_motion
 
@@ -54,6 +56,8 @@ class Pill(QWidget):
 
     # --- content -------------------------------------------------------------
     def set_status(self, state: str, text: str, sub: str = "") -> None:
+        if text != self.text:  # the old words slide up and fade, the new ones come in
+            self._old_text, self._swap_t = self.text, 0.0
         self.state, self.text, self.sub = state, text, sub
         if state == "heard":
             self._heard_timer.start(int(HEARD_HIDE_S * 1000))
@@ -89,6 +93,7 @@ class Pill(QWidget):
     def _tick(self) -> None:
         if self.isVisible():
             self.phase = (self.phase + 0.06) % (2 * math.pi)
+            self._swap_t = min(1.0, self._swap_t + 33 / 180)
             self.update()
 
     def _body(self) -> QRectF:
@@ -135,10 +140,35 @@ class Pill(QWidget):
 
         x = c.x() + ORB / 2 + 12
         width = body.right() - 18 - x
+        ease = 1 - (1 - self._swap_t) ** 3
+        if self.state == "acting":  # a soft light runs along the bottom edge: it is working
+            track = QRectF(body.left() + H / 2, body.bottom() - 4, W - H, 2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(56, 132, 255, 28))
+            p.drawRoundedRect(track, 1, 1)
+            run = (self.phase / (2 * math.pi) * 2) % 1.0
+            seg = track.width() * 0.28
+            left = track.left() - seg + (track.width() + seg) * run
+            g = QLinearGradient(left, 0, left + seg, 0)
+            g.setColorAt(0, QColor(56, 132, 255, 0))
+            g.setColorAt(0.5, QColor(56, 132, 255, 200))
+            g.setColorAt(1, QColor(56, 132, 255, 0))
+            p.setBrush(QBrush(g))
+            p.drawRoundedRect(QRectF(max(left, track.left()), track.top(),
+                                     min(left + seg, track.right()) - max(left, track.left()), 2), 1, 1)
         p.setPen(theme.INK)
         if self.sub:
             p.setFont(theme.font(10, QFont.Weight.DemiBold))
-            p.drawText(QRectF(x, body.top() + 6, width, 18), Qt.AlignmentFlag.AlignVCenter,
+            if ease < 1 and self._old_text:
+                old = QColor(theme.INK)
+                old.setAlphaF(1 - ease)
+                p.setPen(old)
+                p.drawText(QRectF(x, body.top() + 6 - 8 * ease, width, 18), Qt.AlignmentFlag.AlignVCenter,
+                           self._elide(self._old_text, width, 10, bold=True))
+            new = QColor(theme.INK)
+            new.setAlphaF(ease)
+            p.setPen(new)
+            p.drawText(QRectF(x, body.top() + 6 + 8 * (1 - ease), width, 18), Qt.AlignmentFlag.AlignVCenter,
                        self._elide(self.text, width, 10, bold=True))
             p.setPen(theme.INK_SOFT)
             p.setFont(theme.font(8.5))

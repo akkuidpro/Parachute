@@ -284,6 +284,9 @@ class ListenApp:
     def on_step(self, n: int, text: str) -> None:
         print(f"  {n:2}. {text}", flush=True)
 
+    def on_phase(self, n: int, text: str, command: str) -> None:
+        """Live progress (the GUI shows it in the bar)."""
+
     def _killed(self) -> None:
         was = self.listener.state
         self.listener.set_listening(False, "kill switch")
@@ -299,6 +302,8 @@ class ListenApp:
             kill.reset()
         self.agent.should_stop = lambda: stopped() or bool(kill and kill.triggered)
         self.agent.on_step = self.on_step
+        self.agent.on_phase = lambda n, text: self.on_phase(n, text, command)
+        self.recent = ([command] + [c for c in getattr(self, "recent", []) if c != command])[:3]
         result = self.agent.run(command)
         if kill and kill.triggered:
             return f"Stopped by the kill switch after {result.steps} step(s). Listening is paused."

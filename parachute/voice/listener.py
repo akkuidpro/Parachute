@@ -220,7 +220,8 @@ class Listener:
             return
         self._checked_at = spoken
         window = b"".join(frames[: int(WAKE_WINDOW_S / FRAME_S)])
-        if self.spotter.heard_wake(window):
+        text = self.spotter.text(window)
+        if text and self.filter.maybe_wake(text):  # lenient: the box shows at once, the big model decides
             self._woke = True
             log.info("Wake phrase heard after %.1fs of speech (quick check %.2fs)", spoken, self.spotter.last_seconds)
             self._set_state(LISTENING, HEARD_YOU)

@@ -334,3 +334,18 @@ def test_clicking_elsewhere_after_a_field_is_fine():
     agent, _, _, inp = make(replies, window_title=lambda: "Zen")
     assert agent.run("x").status == "done"
     assert sum(1 for e in inp.log if e[0] == "click") == 2
+
+
+def test_progress_is_reported_for_every_phase():
+    from parachute.agent.loop import friendly
+    from parachute.screen.actions import Action
+
+    agent, _, _, _ = make([act(action="key", keys="ctrl+t", reason="new tab"),
+                           act(action="done", text="ok", reason="r"),
+                           act(action="done", text="ok", confirmed=True, reason="r")])
+    phases = []
+    agent.on_phase = lambda n, t: phases.append((n, t))
+    agent.run("open a tab")
+    assert (1, "Looking at the screen") in phases and (1, "Thinking") in phases
+    assert (1, "Pressing ctrl+t") in phases
+    assert friendly(Action("open_app", app="Zen", url="bike24.com")) == "Opening Zen · bike24.com"

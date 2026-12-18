@@ -22,11 +22,12 @@ log = logging.getLogger("parachute.actions")
 
 ACTIONS = (
     "click", "double_click", "right_click", "move", "drag", "scroll",
-    "type_text", "key", "wait", "done", "ask_user",
+    "type_text", "key", "wait", "open_app", "done", "ask_user",
 )
 POINTER_ACTIONS = {"click", "double_click", "right_click", "move", "scroll"}
 MAX_TEXT = 2000
 MAX_WAIT = 10.0
+WAIT_CAP = 3.0  # Parachute also waits for the screen to change, so long waits only cost time
 MAX_SCROLL = 30
 
 MODIFIERS = {"ctrl", "alt", "shift", "win"}
@@ -56,6 +57,8 @@ ACTION_TOOL: dict[str, Any] = {
             "text": {"type": "string", "description": "text for type_text, summary for done, question for ask_user"},
             "keys": {"type": "string", "description": "key or combination for key, e.g. enter, ctrl+c, alt+tab"},
             "seconds": {"type": "number", "description": "wait time, at most 10"},
+            "app": {"type": "string", "description": "open_app: the app name, e.g. Zen, OneNote, Notepad"},
+            "url": {"type": "string", "description": "open_app: a web address to open in a new tab of that browser"},
             "confirmed": {"type": "boolean", "description": "done only: true after re-checking a fresh screenshot"},
             "risky": {"type": "boolean", "description": "true if this action sends, buys, pays, deletes, moves files or submits a form"},
             "reason": {"type": "string", "description": "one short sentence: why this action"},
@@ -84,6 +87,8 @@ class Action:
     reason: str = ""
     confirmed: bool = False  # done only: the model re-checked a fresh screenshot
     risky: bool = False  # the model says this sends, buys, pays, deletes, moves files or submits
+    app: str = ""  # open_app
+    url: str = ""  # open_app: web address for a new tab
     extra: dict = field(default_factory=dict)
 
     def for_history(self) -> str:
@@ -106,6 +111,8 @@ class Action:
             return f"press {self.keys}"
         if a == "wait":
             return f"wait {self.seconds:g}s"
+        if a == "open_app":
+            return f"open_app {self.app}" + (f" with {self.url}" if self.url else "")
         return f"{a}: {self.text}"
 
 
@@ -250,6 +257,13 @@ def parse_action(data: dict[str, Any], frame: Frame | None) -> Action:
         if s is None or not 0 < s <= MAX_WAIT:
             raise ActionError(f"wait needs seconds between 0 and {MAX_WAIT:g}.")
         act.seconds = s
+    if name == "open_app":
+        app = data.get("app") or data.get("application") or data.get("program") or data.get("text")
+        if not isinstance(app, str) or not app.strip():
+            raise ActionError('open_app needs "app", the name of the app (for example "Zen").')
+        act.app = " ".join(app.split())[:80]
+        url = data.get("url") or data.get("address") or ""
+        act.url = " ".join(str(url).split())[:500] if isinstance(url, str) else ""
     if name in {"done", "ask_user"}:
         text = data.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -403,8 +417,12 @@ class Executor:
         sleep: Callable[[float], None] = time.sleep,
         should_stop: Callable[[], bool] = lambda: False,
         glide_seconds: float = 0.0,
+        windows=None,
     ):
         self._input = input_backend
+        if windows is None:
+            from parachute.screen import windows
+        self.windows = windows  # finds open apps (find / bring_to_front)
         # > 0: the real mouse pointer glides smoothly to its target so you can follow it.
         self.glide_seconds = glide_seconds
         self.dry_run = dry_run
@@ -441,6 +459,8 @@ class Executor:
             self.printer(f"     (not executed) {label}")
             return Result(True, f"Done: {label}")
         try:
+            if act.action == "open_app":
+                return Result(True, self._open_app(act))
             self._execute(act, pts)
         except Exception as e:  # pyautogui.FailSafeException and OS errors
             name = e.__class__.__name__
@@ -449,6 +469,51 @@ class Executor:
             log.warning("Action failed: %s", name)
             return Result(False, f"The action failed ({name}).")
         return Result(True, f"Done: {label}")
+
+    def _type(self, text: str) -> None:
+        for k in range(0, len(text), 4):
+            if self.should_stop():
+                return
+            self.input.type_text(text[k:k + 4])
+
+    def _open_app(self, act: Action) -> str:
+        """Reuse an open window of the app (new tab for a web address); start it only if needed."""
+        i = self.input
+        on_keys = self.on_keys or (lambda text: None)
+        win = self.windows.find(act.app)
+        if win is not None:
+            on_keys(f"Switching to {act.app}")
+            self.windows.bring_to_front(win.hwnd)
+            self.sleep(0.35)
+            msg = f"Done: {act.app} was already open; brought its window to the front (no new window)"
+            if act.url:
+                i.hotkey(["ctrl", "t"])
+                self.sleep(0.3)
+                self._type(act.url)
+                i.hotkey(["enter"])
+                msg += f" and opened {act.url} in a new tab"
+            log.info("open_app: reused the open %s window", act.app)
+            return msg
+        on_keys(f"Opening {act.app}")
+        i.hotkey(["win"])
+        self.sleep(0.7)
+        self._type(act.app)
+        self.sleep(0.9)  # Start search shows its best match
+        i.hotkey(["enter"])
+        msg = f"Done: started {act.app} from Start (check the screenshot that it is the right app)"
+        if act.url:
+            waited = 0.0
+            while waited < 8 and self.windows.find(act.app) is None and not self.should_stop():
+                self.sleep(0.25)
+                waited += 0.25
+            self.sleep(0.8)
+            i.hotkey(["ctrl", "l"])
+            self.sleep(0.2)
+            self._type(act.url)
+            i.hotkey(["enter"])
+            msg += f" and opened {act.url}"
+        log.info("open_app: started %s", act.app)
+        return msg
 
     GLIDE_STEPS = 24
 
@@ -519,7 +584,7 @@ class Executor:
         elif a == "key":
             i.hotkey(act.keys.split("+"))
         elif a == "wait":
-            end = act.seconds
+            end = min(act.seconds, WAIT_CAP)
             while end > 0 and not self.should_stop():
                 self.sleep(min(0.1, end))
                 end -= 0.1
