@@ -662,3 +662,58 @@ def test_full_path_wake_understanding_card_working_done(sense_on, voice_on, leve
     assert (ACTING, "open notepad") in h.states
     assert bool(said) is voice_on
     assert not any(d == UNDERSTANDING for s, d in h.states) or (LISTENING, UNDERSTANDING) in h.states
+
+
+def test_hey_sky_pause_then_command_runs_the_command():
+    """Recorded timing: "hey sky" (pause) "close whatsapp" a few seconds later."""
+    h = Harness(["hey sky", "close whatsapp"])
+    h.run_until(lambda: h.tasks)
+    assert h.tasks == ["close whatsapp"]
+
+
+def test_two_and_five_commands_in_a_row_with_pauses_between():
+    said = ["hey sky close whatsapp", "hey sky", "open notepad", "hey sky open zen", "hey sky", "type hello"]
+    h = Harness(said)
+    h.run_until(lambda: len(h.tasks) == 4, timeout=5)
+    assert h.tasks == ["close whatsapp", "open notepad", "open zen", "type hello"]
+
+
+def test_long_sentence_with_only_the_wake_phrase_is_read_again():
+    from parachute.voice import listener as lmod
+    from parachute.voice.wake import WakeSpotter
+
+    h = Harness(["hey sky"])
+    h.listener.spotter = WakeSpotter(lambda pcm: "hey sky", h.listener.filter)
+
+    class T:
+        last = {"language": "de"}
+
+        def __call__(self, pcm):
+            return "hey sky"
+
+        def again(self, pcm):
+            return "hey sky close whatsapp"
+
+    h.listener.transcribe = T()
+    old = lmod.LONG_FOR_WAKE_S
+    lmod.LONG_FOR_WAKE_S = 0.1
+    try:
+        h.run_until(lambda: h.tasks)
+    finally:
+        lmod.LONG_FOR_WAKE_S = old
+    assert h.tasks == ["close whatsapp"]
+
+
+def test_every_sentence_after_the_wake_phrase_has_a_logged_outcome(caplog):
+    import logging
+
+    from parachute.voice.wake import WakeSpotter
+
+    caplog.set_level(logging.INFO, logger="parachute.voice")
+    h = Harness(["hey sky", "hmm", "hey sky open notepad"])
+    h.listener.spotter = WakeSpotter(lambda pcm: "hey sky", h.listener.filter)
+    h.run_until(lambda: h.tasks)
+    text = caplog.text
+    assert text.count("Heard for Parachute") >= 3
+    assert "Only the wake phrase was heard" in text
+    assert "Task #1: showing the command card" in text and "Task #1: running" in text

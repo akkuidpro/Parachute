@@ -259,6 +259,9 @@ class ParachuteApp(QObject):
         act_logs = QAction("Open log folder", menu)
         act_logs.triggered.connect(self.open_logs)
         menu.addAction(act_logs)
+        act_diag = QAction("Copy diagnostics", menu)
+        act_diag.triggered.connect(self.copy_diagnostics)
+        menu.addAction(act_diag)
         act_signout = QAction("Sign out of ChatGPT", menu)
         act_signout.triggered.connect(self.sign_out)
         menu.addAction(act_signout)
@@ -657,6 +660,13 @@ class ParachuteApp(QObject):
         self.toast("Screenshots of failed tasks are now saved on this PC (log folder > failed-tasks)."
                    if on else "Screenshots of failed tasks are no longer saved.")
 
+    def copy_diagnostics(self) -> None:
+        """The last 200 log lines (text only, secrets removed) to the clipboard, to paste in a chat."""
+        text = diagnostics()
+        QApplication.clipboard().setText(text)
+        log.info("Diagnostics copied (%d lines)", text.count("\n"))
+        self.toast("Copied the last 200 log lines. Paste them in the chat (Ctrl+V).", "ok")
+
     def open_logs(self) -> None:
         folder = paths.log_file().parent
         folder.mkdir(parents=True, exist_ok=True)
@@ -996,6 +1006,17 @@ def _prefer_quick_model(cfg: config.Config, path) -> None:
         log.info("Speech model switched once from large-v3-turbo to small (much faster on this PC)")
     except Exception as e:
         log.warning("Could not switch the speech model: %s", e)
+
+
+def diagnostics(lines: int = 200) -> str:
+    from parachute.logging_setup import redact
+
+    try:
+        with open(paths.log_file(), encoding="utf-8", errors="replace") as f:
+            tail = f.readlines()[-lines:]
+    except OSError as e:
+        return f"Parachute diagnostics: the log could not be read ({e.__class__.__name__})."
+    return f"Parachute diagnostics ({build_info()})\n" + redact("".join(tail))
 
 
 def build_info() -> str:

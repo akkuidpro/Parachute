@@ -131,7 +131,7 @@ class Transcriber:
         started = time.monotonic()
         audio = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
         audio = normalise(audio)
-        short = audio.size < SHORT_CLIP_S * 16000  # e.g. just "hey sky": answer fast
+        short = audio.size < SHORT_CLIP_S * 16000 and not getattr(self, "_careful", False)  # "hey sky": fast
         if short and not self.language:
             lang = getattr(self, "_last_lang", None) or (self.languages[0] if self.languages else None)
         else:
@@ -143,12 +143,30 @@ class Transcriber:
             no_speech_threshold=0.6, hotwords=self.hotwords,
         )
         # Skip parts Whisper itself thinks were not speech (noise, music, silence).
+        segments = list(segments)
         kept = [s for s in segments if s.no_speech_prob < 0.6]
+        if getattr(self, "_careful", False) and len(kept) < len(segments):
+            kept = segments  # second reading: keep parts Whisper was unsure about, too
         text = " ".join(s.text.strip() for s in kept).strip()
         conf = math.exp(sum(s.avg_logprob for s in kept) / len(kept)) if kept else 0.0
         self.last = {"text": text, "language": lang or getattr(info, "language", "?"), "confidence": conf,
                      "seconds": time.monotonic() - started, "model": self.name, "device": self.device}
         return text
+
+
+def _again(self, pcm16: bytes) -> str:
+    """Read the same audio once more, carefully: full beam search and a fresh language guess
+    (no quick path). Used when a long sentence came out as only "hey sky"."""
+    keep = getattr(self, "_last_lang", None)
+    try:
+        self._careful, self._last_lang = True, None
+        return self(pcm16)
+    finally:
+        self._careful = False
+        self._last_lang = keep
+
+
+Transcriber.again = _again
 
 
 def normalise(audio):

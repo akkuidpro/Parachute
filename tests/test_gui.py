@@ -573,3 +573,16 @@ def test_codex_web_search_only_when_switched_on():
 
     assert 'web_search = "disabled"' in codex.codex_config(False)
     assert 'web_search = "cached"' in codex.codex_config(True)
+
+
+def test_copy_diagnostics_takes_the_last_lines_without_secrets(tmp_path, monkeypatch):
+    from parachute import paths
+    from parachute.gui import app as gui_app
+
+    log_file = tmp_path / "parachute.log"
+    log_file.write_text("".join(f"line {i}\n" for i in range(300)) + "token sk-abcdefghijklmnopqrstuvwxyz123\n",
+                        encoding="utf-8")
+    monkeypatch.setattr(paths, "log_file", lambda: log_file)
+    text = gui_app.diagnostics()
+    assert "line 299" in text and "line 50\n" not in text
+    assert "sk-abcdefghijklmnopqrstuvwxyz123" not in text

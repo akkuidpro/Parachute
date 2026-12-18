@@ -29,7 +29,8 @@ MIC_PROBLEM = "Microphone problem"    # LISTENING detail: it could not be opened
 SILENT_MIC_S = 4.0   # an open microphone that delivers nothing this long is restarted
 MIC_RETRY_S = 3.0    # wait between attempts to open the microphone
 GATE_HEAD_S = 4.0    # the quick model reads this much of a finished sentence before the big one
-BACKLOG_FRAMES = 10  # skip the early check when this much audio waits (catch up first)
+BACKLOG_FRAMES = 10
+LONG_FOR_WAKE_S = 2.5  # longer than "hey sky" alone: if only the wake phrase came out, read it again  # skip the early check when this much audio waits (catch up first)
 
 # Early wake check while speaking: from 0.6 s of speech on, every 0.3 s, until 3 s.
 WAKE_FIRST_S, WAKE_EVERY_S, WAKE_UNTIL_S, WAKE_WINDOW_S = 0.35, 0.2, 3.0, 1.5
@@ -69,6 +70,7 @@ class Listener:
         self._last_frame = time.monotonic()
         self._mic_warned = False
         self.restarts = 0
+        self.task_no = 0
         self.mic = mic
         self.segmenter = segmenter
         self.transcribe = transcribe
@@ -236,6 +238,9 @@ class Listener:
         if text is None:
             return True  # the quick check failed: let the big model decide
         if self.filter.maybe_wake(text):
+            if not self._woke:
+                log.info("Wake phrase heard at the end of the sentence (quick check %.2fs)", self.spotter.last_seconds)
+            self._woke = True  # the quick model heard the name: this sentence is meant for Parachute
             return True
         log.info("Sentence ignored: no wake word in it (quick check %.2fs)", self.spotter.last_seconds)
         return False
@@ -247,15 +252,29 @@ class Listener:
         if self._woke:
             self._set_state(LISTENING, UNDERSTANDING)
         started, seconds = time.monotonic(), len(audio) / 32000
+        meant_for_us = self._woke or self.filter.armed or self.filter.mode == "open"
         try:
             text = self.transcribe(audio)
+            log.info("Speech transcribed in %.2fs (%.1fs of audio)", time.monotonic() - started, seconds)
+            decision = self.filter.decide(text)
+            again = getattr(self.transcribe, "again", None)
+            if (self._woke and decision.kind in {"wake_only", "discard"} and seconds >= LONG_FOR_WAKE_S
+                    and callable(again)):
+                # A long sentence but only "hey sky" (or nothing) came out: the speech model dropped
+                # words (seen with the quick model and a wrong language guess). Read it once more.
+                retry = again(audio)
+                if retry and len(retry.split()) > len(text.split()):
+                    log.info("Read the sentence again: %d words instead of %d", len(retry.split()), len(text.split()))
+                    text = retry
+                    decision = self.filter.decide(text)
         except Exception as e:
             log.warning("Transcription failed: %s", e)
             return
         finally:
             del audio  # audio is never kept
-        log.info("Speech transcribed in %.2fs (%.1fs of audio)", time.monotonic() - started, seconds)
-        decision = self.filter.decide(text)
+        if meant_for_us:  # speech after the wake phrase is meant for Parachute: its text helps fixing problems
+            lang = (getattr(self.transcribe, "last", None) or {}).get("language", "?")
+            log.info("Heard for Parachute (%s): %r -> %s", lang, text[:200], decision.kind)
         if decision.kind == "discard" and self._woke and self.filter.mode == "wake":
             # The quick check already heard the name, but the big model wrote it differently
             # (for example "Hey Skye," or "Hey guy"). Trust the quick check instead of dropping it.
@@ -271,9 +290,12 @@ class Listener:
             self.notify("Listening paused by voice. Press the hotkey or use the tray to resume.")
             return
         if decision.kind == "wake_only":
+            log.info("Only the wake phrase was heard: the next sentence within %.0fs is the command",
+                     self.filter.follow_up_s)
             self._set_state(LISTENING, HEARD_YOU)
             return
         if self._quit.is_set() or not self._want.is_set():
+            log.info("Command dropped: listening was turned off meanwhile")
             return
         try:
             command = self.correct(decision.text) or decision.text
@@ -288,13 +310,17 @@ class Listener:
     def act(self, command: str) -> None:
         self.mic.close()  # nothing is heard while a command is shown or runs
         self._stop_task.clear()
+        self.task_no += 1
+        n = self.task_no
         log.info("Voice command: %s", command)
+        log.info("Task #%d: showing the command card", n)
         self._set_state(ACTING, command)
         stop = self._stop_task.is_set
         if not self.preview(command, stop) or stop():
-            log.info("Voice command cancelled")
+            log.info("Task #%d: cancelled at the card", n)
             self.notify("Cancelled.")
             return
+        log.info("Task #%d: running", n)
         try:
             summary = self.run_task(command, stop)
         except Exception as e:

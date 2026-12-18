@@ -73,7 +73,7 @@ class CommandFilter:
     Open mode: everything counts. "pause listening" pauses in both modes."""
 
     def __init__(self, mode: str, wake_phrase: str, pause_phrase: str, *, alternates: str = "",
-                 follow_up_s: float = 8.0, clock=time.monotonic):
+                 follow_up_s: float = 12.0, clock=time.monotonic):
         self.mode = mode
         self.wake = normalize(wake_phrase).split()
         self.wakes = wake_variants(wake_phrase)

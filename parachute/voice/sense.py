@@ -32,7 +32,7 @@ Reply with one JSON object only:
 {"command": "<the command>", "changed": true or false, "kind": "task" or "question"}"""
 
 MIN_WORDS = 3          # "open notepad" is fine as it is
-TIMEOUT_S = 12.0
+TIMEOUT_S = 4.0  # longer than this: run the command as heard (once it took 9.9 s)
 
 
 def needs_check(command: str) -> bool:
