@@ -576,3 +576,89 @@ def test_lenient_wake_precheck(text, ok):
 
     f = CommandFilter("wake", "hey sky", "pause listening", alternates="this guy, hey guy")
     assert f.maybe_wake(text) is ok
+
+
+@pytest.mark.parametrize("big_model_wrote", ["hey skye open notepad", "hey guy, open notepad", "Hay Sky. Open Notepad.",
+                                             "hey sky open notepad"])
+def test_wake_heard_while_speaking_is_never_dropped_later(big_model_wrote):
+    """Regression: the quick check showed "Listening", then the big model wrote the name
+    differently, the sentence was dropped and only the blue line came back."""
+    from parachute.voice.commands import CommandFilter
+    from parachute.voice.wake import WakeSpotter
+
+    h = Harness([big_model_wrote])
+    h.listener.spotter = WakeSpotter(lambda pcm: "hey sky", h.listener.filter)
+    h.run_until(lambda: h.tasks)
+    assert [t.lower().strip(". ") for t in h.tasks] == ["open notepad"]
+    f = CommandFilter("wake", "hey sky", "pause listening")
+    assert f.after_heard_wake("hey skye").kind == "wake_only"
+
+
+def test_a_failing_check_runs_the_command_as_heard():
+    h = Harness(["hey sky open notepad"])
+
+    def broken(text):
+        raise RuntimeError("sense check exploded")
+
+    h.listener.correct = broken
+    h.run_until(lambda: h.tasks)
+    assert h.tasks == ["open notepad"]
+
+
+@pytest.mark.parametrize("sense_on,voice_on,level", [(True, True, "big"), (False, False, "important"),
+                                                     (True, False, "strict"), (False, True, "big")])
+def test_full_path_wake_understanding_card_working_done(sense_on, voice_on, level):
+    """wake -> Understanding -> command card -> Working -> Done, with the new features on and off."""
+    from parachute import config
+    from parachute.agent.loop import TaskResult
+    from parachute.voice import speak
+    from parachute.voice.app import ListenApp
+    from parachute.voice.listener import ACTING, LISTENING, UNDERSTANDING
+
+    app = ListenApp.__new__(ListenApp)
+    app.cfg = config.Config()
+    app.cfg.listening.sense_check = sense_on
+    app.cfg.safety.confirm_level = level
+
+    class P:
+        def complete(self, *, instructions, input, tools=None):
+            from parachute.providers.base import Done
+            return Done(text='{"command": "open notepad", "changed": false, "kind": "task"}')
+
+    app.provider = P()
+
+    class C:
+        fixes = []
+        vocabulary = {}
+
+        def correct(self, t):
+            return t
+
+    app.corrector = C()
+    ran, cards, said = [], [], []
+
+    class Agent:
+        apps = ""
+        max_steps = 25
+
+        def run(self, task):
+            ran.append(task)
+            return TaskResult("done", "Notepad is open.", 2)
+
+    app.agent = Agent()
+    app.kill = None
+    app.show = lambda *a: None
+    app._learn = lambda *a: None
+    app.speaker = speak.Speaker(voice_on, runner=lambda t, lang: said.append(t))
+    app.checking = lambda c: None
+    app.preview = lambda c, s: cards.append(c) or True
+    h = Harness(["hey sky open notepad"])
+    h.listener.correct = app.correct
+    h.listener.preview = app._preview_unless_question
+    h.listener.run_task = lambda c, s: h.tasks.append(c) or app.run_task(c, s)
+    h.run_until(lambda: h.notes)
+    assert cards == ["open notepad"] and ran == ["open notepad"]
+    assert h.notes and h.notes[-1].startswith("Done")
+    assert (ACTING, "open notepad") in h.states
+    assert bool(said) is voice_on
+    assert not any(d == UNDERSTANDING for s, d in h.states) or (LISTENING, UNDERSTANDING) in h.states

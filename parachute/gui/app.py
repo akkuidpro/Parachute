@@ -974,14 +974,8 @@ class HangWatch:
 
 
 def _migrate_settings(cfg: config.Config, path) -> None:
-    """The countdown before a task used to be 2 seconds; it is 4 now (too short to react)."""
-    if cfg.listening.confirm_delay_seconds == 2.0:
-        try:
-            config.set_value("listening", "confirm_delay_seconds", 4.0, path)
-            cfg.listening.confirm_delay_seconds = 4.0
-            log.info("Countdown before a task changed from 2 to 4 seconds")
-        except Exception as e:
-            log.warning("Could not update the countdown setting: %s", e)
+    """Nothing to change any more. (Earlier versions raised a 2 s countdown to 4 s on every start,
+    which undid a 2 s countdown chosen in Settings.)"""
 
 
 def _prefer_quick_model(cfg: config.Config, path) -> None:

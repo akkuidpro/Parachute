@@ -110,6 +110,31 @@ class CommandFilter:
         return any(len(p) > 1 and p[0] not in GREETING_SPELLINGS and _strip_prefix(words, p, 0.6) is not None
                    for p in self.wakes)
 
+    def after_heard_wake(self, transcript: str) -> Decision:
+        """The quick model heard the wake phrase: drop the first one or two words if they look
+        like a greeting or the name, and keep the rest as the command."""
+        words = normalize(transcript).split()
+        name = self.wakes[-1][0] if self.wakes else ""
+        def like_name(word: str, cutoff: float) -> bool:
+            return difflib.SequenceMatcher(None, word.removesuffix("'s"), name).ratio() >= cutoff \
+                or any(word in alt for alt in self.alternates)
+
+        rest = words
+        if rest and rest[0] in GREETING_SPELLINGS:
+            rest = rest[1:]
+            if rest and like_name(rest[0], 0.3):  # "hey guy", "hey skye": the name, written oddly
+                rest = rest[1:]
+        elif rest and like_name(rest[0], 0.5):
+            rest = rest[1:]
+        body = " ".join(rest)
+        if not body or body in NOISE_PHRASES:
+            self._armed_until = self.clock() + self.follow_up_s
+            return Decision("wake_only")
+        if body == self.pause or body.startswith(self.pause + " "):
+            return Decision("pause")
+        self._armed_until = 0.0
+        return Decision("command", body)
+
     def _strip_wake(self, words: list[str]) -> list[str] | None:
         name = self.wakes[-1][0] if self.wakes else ""
         if len(words) >= 2 and words[0] in GREETING_SPELLINGS and _close(words[1], name):

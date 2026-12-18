@@ -320,7 +320,7 @@ def test_errors_in_threads_are_logged_not_fatal(caplog, tmp_path, monkeypatch):
         sys.excepthook, threading.excepthook = old_hook, old_thread_hook
 
 
-def test_old_two_second_countdown_is_raised_to_four(tmp_path):
+def test_a_two_second_countdown_chosen_in_settings_stays(tmp_path):
     from parachute.gui import app as gui_app
 
     path = tmp_path / "config.toml"
@@ -329,8 +329,8 @@ def test_old_two_second_countdown_is_raised_to_four(tmp_path):
     cfg, _, _ = config.load(path)
     assert cfg.listening.confirm_delay_seconds == 2.0
     gui_app._migrate_settings(cfg, path)
-    assert cfg.listening.confirm_delay_seconds == 4.0
-    assert config.load(path)[0].listening.confirm_delay_seconds == 4.0
+    assert cfg.listening.confirm_delay_seconds == 2.0
+    assert config.load(path)[0].listening.confirm_delay_seconds == 2.0
 
 
 def test_screenshot_selftest_reports_each_method(monkeypatch):

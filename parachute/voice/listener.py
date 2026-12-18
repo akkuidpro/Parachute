@@ -256,8 +256,14 @@ class Listener:
             del audio  # audio is never kept
         log.info("Speech transcribed in %.2fs (%.1fs of audio)", time.monotonic() - started, seconds)
         decision = self.filter.decide(text)
+        if decision.kind == "discard" and self._woke and self.filter.mode == "wake":
+            # The quick check already heard the name, but the big model wrote it differently
+            # (for example "Hey Skye," or "Hey guy"). Trust the quick check instead of dropping it.
+            decision = self.filter.after_heard_wake(text)
+            log.info("Wake phrase was heard while you spoke but written differently: kept as a %s",
+                     "command" if decision.kind == "command" else decision.kind)
         if decision.kind == "discard":
-            log.debug("Speech discarded (not a command)")  # the words themselves are not logged
+            log.info("Speech ignored: no wake phrase in the transcript (%d words)", len(text.split()))
             self._set_state(LISTENING)  # clears an old "Yes? Say the command."
             return
         if decision.kind == "pause":
@@ -269,7 +275,12 @@ class Listener:
             return
         if self._quit.is_set() or not self._want.is_set():
             return
-        command = self.correct(decision.text)
+        try:
+            command = self.correct(decision.text) or decision.text
+        except Exception:
+            # The sense check, question check or display failed: run the command as heard.
+            log.exception("Checking the command failed; running it as heard")
+            command = decision.text
         if command != decision.text:
             log.info("Heard %r, corrected to %r", decision.text, command)
         self.act(command)
