@@ -41,7 +41,7 @@ CODEX_CONFIG = """\
 cli_auth_credentials_store = "keyring"   # Windows Credential Manager, never auth.json
 forced_login_method = "chatgpt"
 check_for_update_on_startup = false
-web_search = "disabled"
+web_search = "{web_search}"
 
 [analytics]
 enabled = false
@@ -113,12 +113,22 @@ def _node() -> str:
     return node
 
 
+WEB_SEARCH = False  # [privacy] web_search; set by providers.select before Codex starts
+
+
+def codex_config(web_search: bool | None = None) -> str:
+    on = WEB_SEARCH if web_search is None else web_search
+    # "cached": results from OpenAI's own search index (Codex docs); "disabled": no web at all.
+    return CODEX_CONFIG.replace("{web_search}", "cached" if on else "disabled")
+
+
 def prepare_home() -> Path:
     home = paths.codex_home()
     home.mkdir(parents=True, exist_ok=True)
     cfg = home / "config.toml"
-    if not cfg.exists() or cfg.read_text(encoding="utf-8") != CODEX_CONFIG:
-        cfg.write_text(CODEX_CONFIG, encoding="utf-8")
+    wanted = codex_config()
+    if not cfg.exists() or cfg.read_text(encoding="utf-8") != wanted:
+        cfg.write_text(wanted, encoding="utf-8")
     return home
 
 

@@ -140,7 +140,10 @@ class ListenApp:
         from parachute.voice.commands import CommandFilter
         from parachute.voice.mic import Microphone
 
+        from parachute.voice.speak import Speaker
+
         apps = apps or []
+        self.speaker = Speaker.from_config(cfg)
         self.corrector = make_corrector(apps)
         self._heard: dict[str, str] = {}
         self._fixes: dict[str, list] = {}
@@ -162,7 +165,7 @@ class ListenApp:
             transcribe=self.transcribe,
             command_filter=self.filter,
             run_task=self.run_task,
-            preview=self.preview,
+            preview=self._preview_unless_question,
             on_state=self.on_state,
             notify=self.notify,
             correct=self.correct,
@@ -217,13 +220,14 @@ class ListenApp:
         fixed = self.corrector.correct(text)
         fixes = list(self.corrector.fixes)
         self.checking(fixed)  # "Understanding…" with what was heard under it
-        if self.cfg.listening.sense_check:
-            from parachute.voice import sense
+        from parachute.voice import sense
 
-            if sense.needs_check(fixed):
-                started = time.monotonic()
-                fixed, _ = sense.check(self.provider, fixed, (getattr(self.agent, "apps", "") or "")[:1500])
-                log.info("Sense check took %.1fs", time.monotonic() - started)
+        kind = "question" if sense.looks_like_question(fixed) else "task"
+        if self.cfg.listening.sense_check and sense.needs_check(fixed):
+            started = time.monotonic()
+            fixed, _, kind = sense.review(self.provider, fixed, (getattr(self.agent, "apps", "") or "")[:1500])
+            log.info("Sense check took %.1fs (%s)", time.monotonic() - started, kind)
+        self._kinds = {fixed: kind}
         self._heard = {fixed: text} if fixed != text else {}
         self._fixes = {fixed: fixes}
         return fixed
@@ -231,6 +235,39 @@ class ListenApp:
     def checking(self, command: str) -> None:
         """Shown as soon as the sentence is transcribed, while it is checked (a second or two)."""
         print(f"[checking]  \"{command}\"", flush=True)
+
+    # --- questions and notes ------------------------------------------------------
+    NOTE_PHRASES = ("as a note", "als notiz", "pin it", "pin that", "make a note of that", "keep that")
+
+    def kind_of(self, command: str) -> str:
+        from parachute.voice import sense
+
+        if any(p in command.lower() for p in self.NOTE_PHRASES) and getattr(self, "_last_answer", None):
+            return "note"
+        kinds = getattr(self, "_kinds", {})
+        if command in kinds:
+            return kinds[command]
+        return "question" if sense.looks_like_question(command) else "task"  # typed commands
+
+    def _preview_unless_question(self, command: str, stopped) -> bool:
+        if self.kind_of(command) in {"question", "note"}:
+            return True  # nothing is done on the PC, so there is nothing to cancel
+        return self.preview(command, stopped)
+
+    def answer_question(self, command: str) -> str:
+        from parachute.agent.answer import answer
+
+        self.show(ACTING, f"Thinking about: {command}")
+        text = answer(self.provider, command, web_search=bool(self.cfg.privacy.web_search))
+        self._last_answer = (command, text)
+        self.show_answer(command, text)
+        return "Answered: " + text
+
+    def show_answer(self, question: str, text: str) -> None:
+        print(f"\n[answer]    {question}\n{text}\n", flush=True)
+
+    def show_note(self, title: str, text: str) -> None:
+        print(f"[note]      {title}: {text}", flush=True)
 
     def preview(self, command: str, stopped) -> bool:
         from parachute.ui.keys import EscWatcher
@@ -288,6 +325,9 @@ class ListenApp:
         """Live progress (the GUI shows it in the bar)."""
 
     def _killed(self) -> None:
+        speaker = getattr(self, "speaker", None)
+        if speaker is not None:
+            speaker.stop()  # Esc twice also silences Parachute at once
         was = self.listener.state
         self.listener.set_listening(False, "kill switch")
         if was == ACTING:
@@ -295,8 +335,41 @@ class ListenApp:
         else:
             print("[kill]      Esc pressed twice: listening paused", flush=True)
 
+    def say(self, text: str, command: str = "") -> None:
+        """Short spoken reply (if the voice is on). The microphone is closed during tasks, so
+        Parachute never hears itself."""
+        speaker = getattr(self, "speaker", None)
+        if speaker is None or not speaker.enabled:
+            return
+        from parachute.voice.speak import guess_language
+
+        heard = (getattr(self.transcribe, "last", None) or {}).get("language", "") if hasattr(self, "transcribe") else ""
+        speaker.say(text, guess_language(command or text, heard))
+
     def run_task(self, command: str, stopped) -> str:
+        summary = self._run_task(command, stopped)
+        if not stopped() and not (self.kill and self.kill.triggered):
+            self.say(summary, command)
+        return summary
+
+    def _run_task(self, command: str, stopped) -> str:
+        speaker = getattr(self, "speaker", None)
+        if speaker is not None:
+            speaker.stop()
+        kind = self.kind_of(command)
+        getattr(self, "_kinds", {}).pop(command, None)
+        if kind == "question":
+            log.info("This is a question: answered without touching the PC")
+            return self.answer_question(command)
+        if kind == "note":
+            question, text = self._last_answer
+            self.show_note(question[:80], text)
+            return "Done: the answer is pinned as a note."
+        self.agent.show_note = self.show_note
         self.show(ACTING, f"Acting: {command}")
+        from parachute.voice.speak import PHRASES, guess_language
+
+        self.say(PHRASES["start"][guess_language(command)], command)
         kill = self.kill
         if kill:
             kill.reset()

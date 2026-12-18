@@ -85,3 +85,42 @@ def test_heard_text_is_shown_under_understanding_even_without_sense_check():
     app.checking = seen.append
     app.correct("open zen")
     assert seen == ["open zen"]
+
+
+def test_questions_are_told_apart_from_tasks():
+    from parachute.voice import sense
+
+    assert sense.looks_like_question("is 400 francs a good price for a fox suspension fork")
+    assert sense.looks_like_question("what is a NAS")
+    assert not sense.looks_like_question("open zen and search for dt swiss wheels")
+    assert not sense.looks_like_question("is there a way to open notepad")  # unclear -> task
+    reply = '{"command": "is 400 francs a good price for a fox fork", "changed": false, "kind": "question"}'
+    assert sense.review(Model(reply), "is 400 francs a good price for a fox fork") == (
+        "is 400 francs a good price for a fox fork", False, "question")
+    assert sense.kind_of('{"command": "x", "changed": false}', "open notepad") == "task"
+
+
+def test_a_question_is_answered_without_touching_the_pc():
+    from parachute import config
+    from parachute.voice.app import ListenApp
+
+    app = ListenApp.__new__(ListenApp)
+    app.cfg = config.Config()
+    app.provider = Model("- Usually 500-700 CHF new.\n- Prices change; my knowledge may be out of date.")
+
+    class NoAgent:
+        def run(self, task):
+            raise AssertionError("the PC must not be touched for a question")
+
+    app.agent = NoAgent()
+    app._kinds = {"is 400 francs a good price for a fox fork": "question"}
+    app.kill = None
+    shown, notes, states = [], [], []
+    app.show = lambda s, d="": states.append((s, d))
+    app.show_answer = lambda q, t: shown.append((q, t))
+    app.show_note = lambda t, x: notes.append((t, x))
+    assert app._preview_unless_question("is 400 francs a good price for a fox fork", lambda: False)
+    out = app.run_task("is 400 francs a good price for a fox fork", lambda: False)
+    assert out.startswith("Answered: ") and shown and "500-700" in shown[0][1]
+    out = app.run_task("show me that as a note", lambda: False)
+    assert notes and "pinned" in out

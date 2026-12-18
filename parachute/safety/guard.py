@@ -1,7 +1,8 @@
 """Checks before an action runs.
 
 - risky(): does this action send, buy, pay, delete or move files, or submit a form?
-  Level "important" (default) only asks for those; "strict" asks more; "off" never.
+  Level "big" asks only for paying/ordering, allowing access, sending emails and deleting files;
+  "important" (default) asks for those plus messages, moving files and forms; "strict" asks more.
 - secret_kind(): is the text to type a card number or a token?
 - sensitive_window(): is the window in front a sign-in, password or payment screen?
 - confirm_with_enter(): Windows dialog; Enter allows, Esc refuses.
@@ -39,7 +40,47 @@ STRICT_WORDS = re.compile(
     re.I,
 )
 SEND_KEYS = {"ctrl+enter", "ctrl+shift+enter", "alt+s"}
-LEVELS = ("important", "strict", "off")
+LEVELS = ("big", "important", "strict", "off")
+
+# "big": only the big things. Asks for paying or ordering, allowing access or installing,
+# sending EMAILS and deleting files. Not for add to cart, chat messages, searches, logins,
+# moving files or editing text.
+CART = re.compile(r"\b(add(?:s|ing)? (?:it |this |them )?to (?:the |my )?(?:cart|basket|bag|wishlist)|"
+                  r"in den (?:warenkorb|einkaufswagen)|warenkorb|merkliste)\b", re.I)
+BIG_PAY = re.compile(
+    r"\b(buy now|buy|purchase|place (?:the |my )?order|order now|complete (?:the )?(?:order|purchase)|"
+    r"confirm (?:the )?(?:order|purchase|payment)|pay|pays|paying|payment|pay now|transfer money|send money|"
+    r"donate|subscribe|jetzt kaufen|kaufen|bestellen|zahlungspflichtig|bezahlen|zahlen|überweisen)\b", re.I)
+BIG_ACCESS = re.compile(
+    r"\b(allow|grant|authori[sz]e|give (?:it )?access|permissions?|consent|install|installer|setup\.exe|"
+    r"run as administrator|user account control|zulassen|erlauben|zugriff|berechtigung|installieren)\b", re.I)
+COOKIES = re.compile(r"\b(cookies?)\b", re.I)
+SEND_WORD = re.compile(r"\b(send|sends|sending|reply all|absenden|abschicken|senden)\b", re.I)
+EMAIL = re.compile(r"\b(e-?mails?|mail|outlook|gmail|thunderbird|newsletter)\b", re.I)
+MAIL_WINDOW = re.compile(r"(outlook|gmail|thunderbird|\bmail\b|proton ?mail|gmx|web\.de)", re.I)
+BIG_DELETE = re.compile(
+    r"\b((?:delete|deletes|deleting|erase|trash)\b.{0,30}\b(?:files?|folders?|documents?|photos?|pictures?|"
+    r"dateien|datei|ordner)|empty (?:the )?(?:trash|recycle bin|bin)|permanently delete|uninstall|deinstallieren|"
+    r"dateien löschen|ordner löschen)\b", re.I)
+
+
+def _big(act: Action, title: str) -> str:
+    reason = act.reason or ""
+    if act.action == "key" and act.keys in {"delete", "shift+delete"}:
+        return "Deleting files" if FILE_WINDOW.search(title or "") or BIG_DELETE.search(reason) else ""
+    pressing = act.action in {"click", "double_click", "right_click", "drag"} or (
+        act.action == "key" and act.keys in {"enter"} | SEND_KEYS)
+    if not pressing:
+        return ""
+    if BIG_PAY.search(reason) and not CART.search(reason):
+        return "Paying or placing an order"
+    if BIG_ACCESS.search(reason) and not COOKIES.search(reason):
+        return "Allowing access or installing something"
+    if SEND_WORD.search(reason) and (EMAIL.search(reason) or MAIL_WINDOW.search(title or "")):
+        return "Sending an email"
+    if BIG_DELETE.search(reason) or (FILE_WINDOW.search(title or "") and re.search(r"\b(delete|löschen)\b", reason, re.I)):
+        return "Deleting files"
+    return ""
 
 SENSITIVE_TITLE = re.compile(
     r"(sign[ -]?in|log[ -]?in|logon|anmelden|anmeldung|password|passwort|kennwort|credential|"
@@ -63,8 +104,11 @@ def risky(act: Action, previous: Action | None = None, level: str = "important",
     strict:    also any delete/remove/move wording, the Delete key and select all + delete.
     off:       never asks.
     """
-    if level == "off" or act.action in {"done", "ask_user", "wait", "move", "scroll", "type_text"}:
+    if level == "off" or act.action in {"done", "ask_user", "wait", "move", "scroll", "type_text",
+                                        "open_app", "show_note"}:
         return ""
+    if level == "big":
+        return _big(act, title)  # the model's own "risky" flag is not enough here (it flagged add to cart)
     reason = act.reason or ""
     if level == "strict":
         if previous is not None and previous.action == "key" and previous.keys == "ctrl+a" \

@@ -65,6 +65,7 @@ Examples:
 {{"action": "key", "keys": "win", "reason": "open Start"}}  (combinations like "ctrl+s", "alt+tab")
 {{"action": "wait", "seconds": 1, "reason": "let the page finish loading"}}
 {{"action": "open_app", "app": "Zen", "url": "bike24.com", "reason": "open the shop in the browser"}}
+{{"action": "show_note", "title": "Shipping", "text": "Shipping costs 5.99 EUR", "reason": "tell the user"}}
 {{"action": "done", "text": "Notepad is open and shows hello", "reason": "task finished"}}
 {{"action": "ask_user", "text": "Which file do you mean?", "reason": "unclear"}}
 Coordinates are pixels in the screenshot. Aim at the centre of the thing you want to click.
@@ -95,6 +96,9 @@ Rules:
   common sense and pick the most sensible meaning (for example "dt swiss reels" in a bike shop
   means "dt swiss wheels").
 - If you need information or a decision from the user, use "ask_user".
+- To tell the user something they want to keep (a price, a summary, what you found), use
+  show_note: it stays on the screen until the user closes it. Keep it short and only for
+  information the user asked for. Then continue or finish with "done".
 - Never type, read out or copy passwords, card numbers, one-time codes or tokens. On a login,
   payment or password screen, stop and use "ask_user".
 - Do not send, buy, pay, delete, move files or submit forms unless the task clearly asks for it.
@@ -120,6 +124,8 @@ Rules:
 def friendly(action) -> str:
     """What the bar says while an action runs, in plain words."""
     a = action.action
+    if a == "show_note":
+        return "Writing a note for you"
     if a == "open_app":
         return f"Opening {action.app}" + (f" · {action.url}" if action.url else "")
     if a == "type_text":
@@ -262,6 +268,8 @@ class Agent:
         self.on_step = on_step
         # Live progress for the bar: (step, plain words like "Thinking" or "Opening Zen").
         self.on_phase: Callable[[int, str], None] = lambda n, text: None
+        # show_note: (title, text) -> a note that stays on the screen (the app sets this).
+        self.show_note: Callable[[str, str], None] = lambda title, text: print(f"[note] {title}: {text}")
         self.timing: dict[str, list[float]] = {}
         self.should_stop = should_stop
         self.sleep = sleep
@@ -330,6 +338,16 @@ class Agent:
                 log.info("Step %d: invalid model reply: %s", step, e)
                 continue
             self.on_step(step, action.describe() + (f"  ({action.reason})" if action.reason else ""))
+            if action.action == "show_note":
+                try:
+                    self.show_note(action.extra.get("title", ""), action.text)
+                    result = "the note is shown to the user"
+                except Exception:
+                    log.debug("Showing a note failed", exc_info=True)
+                    result = "the note could not be shown"
+                log.info("Note shown (%d characters)", len(action.text))
+                history.append(f"Step {step}: show_note - {result}. Do not show the same note again.")
+                continue
             if action.action == "ask_user":
                 answer = self.ask_user(action.text) if self.ask_user else ""
                 if not answer.strip():

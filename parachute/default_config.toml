@@ -72,6 +72,8 @@ minimize_console = true
 kill_switch_window_seconds = 0.6
 # Ask for Enter before sending, buying, paying, deleting, moving files or submitting forms.
 confirm_risky_actions = true
+# "big"       = only paying/ordering, allowing access or installing, sending emails, deleting files
+#               (not add to cart, chat messages, searches or moving files).
 # "important" = only sending messages, buying/paying, deleting or moving files, submitting forms.
 # "strict"    = also any delete/remove wording, the Delete key, select all + delete.
 # "off"       = never ask (not recommended).
@@ -85,6 +87,9 @@ save_screenshots = false
 # Tell the model the NAMES of the apps in your Start menu while a task runs, so it can
 # fix misheard app names. Never paths or anything else. Local speech correction uses them either way.
 share_app_names = true
+# Questions (not PC tasks) may be looked up on the web through OpenAI's own search. Off = only
+# what the model already knows. Only the question text is used.
+web_search = false
 
 [logging]
 # DEBUG, INFO, WARNING or ERROR. Logs are text only, with secrets redacted.
@@ -100,3 +105,11 @@ indicator_position = "top-right"
 # screenshots of that task are saved (with the click points marked) in the log folder,
 # in "failed-tasks". Turn it on in the tray menu or here.
 save_failed_task_screenshots = false
+
+[voice]
+# Parachute talks back (short sentences) with the voices built into Windows. Made on this PC,
+# nothing is sent or downloaded. The microphone is closed while it speaks.
+enabled = false
+speed = "normal"   # slow, normal or fast
+volume = 90        # 0 to 100
+name = ""          # a Windows voice name, empty = a voice in the language you spoke

@@ -91,14 +91,31 @@ class GuiListenApp(ListenApp):
         self.indicator = _HideOverlays(ui)
         self._capture_without_dot()
         agent.confirm = ui.confirm
-        agent.ask_user = ui.ask
+        agent.ask_user = self._ask_aloud
         agent.executor.on_point = ui.point  # your real mouse pointer does the clicking
 
     def show(self, state: str, detail: str = "") -> None:
         self._last = (state, detail)
         self.ui.invoker.post(lambda: self.ui.show_state(state, detail))
 
+    def _ask_aloud(self, question: str) -> str:
+        """Parachute needs you: the card shows the question, the voice (if on) says it."""
+        threading.Thread(target=self.say, args=(question,), daemon=True).start()
+        try:
+            return self.ui.ask(question)
+        finally:
+            self.speaker.stop()  # answering the card silences it
+
+    def show_answer(self, question: str, text: str) -> None:
+        self.ui.invoker.post(lambda: self.ui.notes.add(question, text, "answer"))
+
+    def show_note(self, title: str, text: str) -> None:
+        self.ui.invoker.post(lambda: self.ui.notes.add(title, text, "note"))
+
     def notify(self, message: str) -> None:
+        if message.startswith("Answered: "):
+            log.info("Notice: answered a question (shown as a note)")
+            return  # the answer note is the message
         log.info("Notice: %s", message)
         kind = "ok" if message.startswith("Done") else "warn" if message.startswith(("Needs", "Stopped", "Cancelled")) \
             else "error" if message.startswith("Failed") else "info"
@@ -195,6 +212,9 @@ class ParachuteApp(QObject):
         self.panel.toggled.connect(self._panel_toggle)
         self._handles = [int(self.pill.winId()), int(self.dot.winId()), int(self.panel.winId())]
         self.hover = HoverWatch(self.dot, self._panel_allowed, self._open_panel)
+        from parachute.gui.notes import Board
+
+        self.notes = Board()
         self._toast_handle = 0
         self.hang = HangWatch()
         self._make_tray()
@@ -281,12 +301,22 @@ class ParachuteApp(QObject):
         self.act_toggle.setText(("Stop listening" if listening else "Start listening") + f"  ({hk})")
         self.tray.setIcon(tray_icon(state != PAUSED))
         was = self.pill.wanted
+        if state != ACTING:
+            self.notes.come_back()
         if state == PAUSED:
             self.tray.setToolTip(f"Parachute: paused, microphone off. {hk} to listen")
             self.pill.disappear()
             self.dot.disappear()
+        elif state == ACTING and detail.startswith("Thinking about: "):  # a question: no PC control
+            self.panel.close_panel()
+            question = detail.removeprefix("Thinking about: ")
+            self.tray.setToolTip(f"Parachute: thinking about “{question}”")
+            self.pill.set_status("acting", "Thinking about your question…", question)
+            self.dot.disappear()
+            self.pill.appear()
         elif state == ACTING:
             self.panel.close_panel()  # never in the way (or holding the keyboard) during a task
+            self.notes.step_aside()   # notes never cover what Parachute clicks
             self.tray.setToolTip(f"Parachute: working on “{detail}”")
             self.pill.set_status("acting", "Starting…", detail)
             self.dot.disappear()
@@ -504,7 +534,10 @@ class ParachuteApp(QObject):
                 signed_in = self.provider.describe()
             except Exception:
                 signed_in = "yes"
-        card = settings.SettingsCard(self.cfg, signed_in=signed_in, microphones=microphones())
+        from parachute.voice.speak import installed_voices
+
+        card = settings.SettingsCard(self.cfg, signed_in=signed_in, microphones=microphones(),
+                                     voices=installed_voices())
         self._settings = card
 
         def chosen(result) -> None:
@@ -538,6 +571,15 @@ class ParachuteApp(QObject):
             (self.act_open if self.cfg.listening.mode == "open" else self.act_wake).setChecked(True)
             if self.listen_app:
                 self.listen_app.filter.mode = self.cfg.listening.mode
+        if self.listen_app and "voice" in changes:
+            from parachute.voice.speak import Speaker
+
+            self.listen_app.speaker.stop()
+            self.listen_app.speaker = Speaker.from_config(self.cfg)
+            self.notes.on_touch = self.listen_app.speaker.stop
+            if self.cfg.voice.enabled:
+                threading.Thread(target=self.listen_app.say, args=("Hello, I will talk to you like this.",),
+                                 daemon=True).start()
         if self.listen_app:
             self.listen_app.agent.confirm_level = self.cfg.safety.confirm_level
             self.listen_app.agent.debug_dir = ((paths.log_dir() / "failed-tasks")
@@ -796,6 +838,7 @@ class ParachuteApp(QObject):
         self.provider = provider
         try:
             self.listen_app = GuiListenApp(self, self.cfg, agent, provider, self.config_path, cli._apps())
+            self.notes.on_touch = self.listen_app.speaker.stop
         except Exception as e:
             log.exception("Voice start-up failed")
             msg = f"The microphone or speech model could not start: {e}"

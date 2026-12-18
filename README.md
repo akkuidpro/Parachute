@@ -134,6 +134,20 @@ countdown, microphone, speech model, language, the debug option and sign-out. Na
 speech model and language restart Parachute by themselves. With the name "sky" you can say
 "hey sky", "hello sky", "hi sky" or just "sky".
 
+When it asks permission (Enter allows, Esc refuses):
+- **Only for the big things:** paying or ordering, allowing access or installing, sending emails,
+  deleting files. Not for add to cart, chat messages, searches or moving files.
+- **Only for important actions** (default): also sending any message, moving files and submitting forms.
+- **Ask more often:** also clearing text, the Delete key and similar changes.
+
+Always on, in every level: Esc twice stops everything; Parachute never types passwords, card
+numbers or tokens; it stops on sign-in and payment screens.
+
+**Talks back** (off by default) lets Parachute say short things out loud with a Windows voice.
+**Questions** are answered without touching your PC, as a note that stays until you close it
+(× to close, Copy to copy, drag it anywhere). Say "show me that as a note" to pin the last answer.
+Hover over the blue line at the top to open a small panel where you can type a command.
+
 Everything is also in the settings file `%APPDATA%\Parachute\config.toml` (for developers):
 
 | Setting | What it does |
@@ -148,6 +162,9 @@ Everything is also in the settings file `%APPDATA%\Parachute\config.toml` (for d
 | `[screen] monitor = 1` | Which screen Parachute looks at. |
 | `[agent] max_steps = 25` | The most steps for one task. |
 | `[agent] dry_run = false` | `true` = only print the steps, never do them. |
+| `[safety] confirm_level = "important"` | `"big"`, `"important"` or `"strict"` (see above). |
+| `[voice] enabled = false` | Spoken replies with a Windows voice. `speed`, `volume`, `name` fine-tune it. |
+| `[privacy] web_search = false` | Questions may use OpenAI's own web search. |
 | `[safety] confirm_level = "important"` | When the confirmation box appears: `"important"` (default), `"strict"` (asks more often) or `"off"`. |
 | `[safety] kill_switch_window_seconds = 0.6` | How fast you have to press Esc twice. |
 | `[privacy] share_app_names = true` | Send the names of your Start menu apps, so misheard app names can be fixed. |
@@ -163,6 +180,15 @@ Sent to OpenAI, **only while a task is running**:
 2. Screenshots of one monitor (one per step, shrunk), the title of the window in front, and the
    list of steps done so far.
 3. The names of your Start menu apps (no paths). You can turn this off in the settings.
+
+Questions (for example "hey sky, is 400 francs a good price for a Fox fork?") are answered
+without screenshots and without touching your PC: only the text of the question is sent, and the
+answer appears as a note that stays until you close it. Setting "Questions: let ChatGPT look things
+up on the web" (off by default) lets OpenAI's own web search be used for questions; Parachute itself
+still talks only to OpenAI.
+
+Parachute's spoken replies (Settings, "Talks back", off by default) are made by the Windows voices on
+this PC: nothing is downloaded or sent, and the microphone is closed while it speaks.
 
 Never sent: your voice or other audio, screenshots while idle or paused, your files, passwords,
 telemetry. Parachute's own network access is blocked for every address except OpenAI's sign-in

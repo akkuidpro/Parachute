@@ -349,3 +349,13 @@ def test_progress_is_reported_for_every_phase():
     assert (1, "Looking at the screen") in phases and (1, "Thinking") in phases
     assert (1, "Pressing ctrl+t") in phases
     assert friendly(Action("open_app", app="Zen", url="bike24.com")) == "Opening Zen · bike24.com"
+
+
+def test_agent_can_leave_a_note_for_the_user():
+    agent, _, _, inp = make([act(action="show_note", title="Shipping", text="5.99 EUR"),
+                             act(action="done", text="ok"), act(action="done", text="ok", confirmed=True)])
+    notes = []
+    agent.show_note = lambda t, x: notes.append((t, x))
+    res = agent.run("tell me the shipping cost")
+    assert notes == [("Shipping", "5.99 EUR")] and res.status == "done"
+    assert not inp.log  # a note is not a click or a key

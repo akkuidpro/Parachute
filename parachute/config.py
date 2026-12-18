@@ -83,6 +83,9 @@ class PrivacyConfig:
     consent_given: bool = False
     save_screenshots: bool = False
     share_app_names: bool = True
+    # Off by default. On: questions may be looked up on the web through OpenAI's own search
+    # (Codex "cached" web search, an index kept by OpenAI). Nothing else goes anywhere new.
+    web_search: bool = False
 
 
 @dataclass
@@ -95,6 +98,15 @@ class DebugConfig:
     # Off by default. Only on this PC, never sent anywhere: when a task fails, the last
     # 3 screenshots of that task are saved with the click points drawn on them.
     save_failed_task_screenshots: bool = False
+
+
+@dataclass
+class VoiceConfig:
+    # Spoken replies with the Windows voices on this PC (nothing downloaded, nothing sent).
+    enabled: bool = False
+    speed: str = "normal"   # slow | normal | fast
+    volume: int = 90        # 0-100
+    name: str = ""          # a Windows voice name; "" = pick one in the language you spoke
 
 
 @dataclass
@@ -114,6 +126,7 @@ class Config:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
 
     def to_dict(self) -> dict[str, dict[str, Any]]:
         return dataclasses.asdict(self)
@@ -227,8 +240,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError(f"[agent] max_retries must be 0 to 10, got {cfg.agent.max_retries}.")
     if not 0.2 <= cfg.safety.kill_switch_window_seconds <= 2.0:
         raise ConfigError("[safety] kill_switch_window_seconds must be between 0.2 and 2.0.")
-    if cfg.safety.confirm_level not in {"important", "strict", "off"}:
-        raise ConfigError('[safety] confirm_level must be "important", "strict" or "off".')
+    if cfg.safety.confirm_level not in {"big", "important", "strict", "off"}:
+        raise ConfigError('[safety] confirm_level must be "big", "important", "strict" or "off".')
     if cfg.logging.level.upper() not in LOG_LEVELS:
         raise ConfigError(f"[logging] level must be one of {sorted(LOG_LEVELS)}, got {cfg.logging.level!r}.")
     cfg.logging.level = cfg.logging.level.upper()

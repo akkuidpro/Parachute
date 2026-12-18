@@ -22,7 +22,7 @@ log = logging.getLogger("parachute.actions")
 
 ACTIONS = (
     "click", "double_click", "right_click", "move", "drag", "scroll",
-    "type_text", "key", "wait", "open_app", "done", "ask_user",
+    "type_text", "key", "wait", "open_app", "show_note", "done", "ask_user",
 )
 POINTER_ACTIONS = {"click", "double_click", "right_click", "move", "scroll"}
 MAX_TEXT = 2000
@@ -59,6 +59,7 @@ ACTION_TOOL: dict[str, Any] = {
             "seconds": {"type": "number", "description": "wait time, at most 10"},
             "app": {"type": "string", "description": "open_app: the app name, e.g. Zen, OneNote, Notepad"},
             "url": {"type": "string", "description": "open_app: a web address to open in a new tab of that browser"},
+            "title": {"type": "string", "description": "show_note: a short title for the note"},
             "confirmed": {"type": "boolean", "description": "done only: true after re-checking a fresh screenshot"},
             "risky": {"type": "boolean", "description": "true if this action sends, buys, pays, deletes, moves files or submits a form"},
             "reason": {"type": "string", "description": "one short sentence: why this action"},
@@ -111,6 +112,8 @@ class Action:
             return f"press {self.keys}"
         if a == "wait":
             return f"wait {self.seconds:g}s"
+        if a == "show_note":
+            return f"show_note: {self.extra.get('title') or self.text[:40]}"
         if a == "open_app":
             return f"open_app {self.app}" + (f" with {self.url}" if self.url else "")
         return f"{a}: {self.text}"
@@ -193,7 +196,7 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
             k = "+".join(map(str, k))
         if isinstance(k, str):
             data["keys"] = k
-    if name in {"type_text", "done", "ask_user"} and not data.get("text"):
+    if name in {"type_text", "done", "ask_user", "show_note"} and not data.get("text"):
         for k in ("content", "value", "message", "question", "summary", "string"):
             if isinstance(data.get(k), str):
                 data["text"] = data[k]
@@ -264,6 +267,13 @@ def parse_action(data: dict[str, Any], frame: Frame | None) -> Action:
         act.app = " ".join(app.split())[:80]
         url = data.get("url") or data.get("address") or ""
         act.url = " ".join(str(url).split())[:500] if isinstance(url, str) else ""
+    if name == "show_note":
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ActionError("show_note needs text (what the note should say).")
+        act.text = text.strip()[:1500]
+        title = data.get("title")
+        act.extra["title"] = " ".join(title.split())[:80] if isinstance(title, str) else ""
     if name in {"done", "ask_user"}:
         text = data.get("text")
         if not isinstance(text, str) or not text.strip():

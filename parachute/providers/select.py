@@ -33,6 +33,9 @@ def _chatgpt_ready(auth: ChatGPTAuth) -> tuple[bool, str]:
 
 
 def choose(cfg: Config, auth: ChatGPTAuth) -> Choice:
+    from parachute.providers import codex as codex_mod
+
+    codex_mod.WEB_SEARCH = bool(cfg.privacy.web_search)
     p = cfg.provider
     if p.kind == "chatgpt":
         ok, why = _chatgpt_ready(auth)

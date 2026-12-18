@@ -221,7 +221,7 @@ def test_failsafe_reported(screen):
 
 def test_tool_schema_lists_all_actions():
     assert set(ACTION_TOOL["parameters"]["properties"]["action"]["enum"]) == {
-        "click", "double_click", "right_click", "move", "drag", "scroll", "type_text", "key", "wait", "open_app", "done", "ask_user"}
+        "click", "double_click", "right_click", "move", "drag", "scroll", "type_text", "key", "wait", "open_app", "show_note", "done", "ask_user"}
 
 
 # ---------------------------------------------------------------------- CLI

@@ -433,7 +433,7 @@ def test_settings_cannot_turn_off_safety(qapp):
 
     card = settings.SettingsCard(config.Config())
     options = [card.permission.itemData(i) for i in range(card.permission.count())]
-    assert options == ["important", "strict"]  # no "never ask"
+    assert options == ["big", "important", "strict"]  # no "never ask"
     texts = " ".join(lab.text() for lab in card.findChildren(QtWidgets.QLabel))
     assert "Esc twice stops everything" in texts
     card.finish(None)
@@ -528,3 +528,48 @@ def test_bar_shows_live_progress_words(qapp):
     app.pill.set_status("acting", "Starting…", "open zen")
     app.show_phase(3, 25, "Opening Zen", "open zen")
     assert app.pill.text == "Opening Zen…" and app.pill.sub.startswith("Step 3 of up to 25")
+
+
+def test_sticky_notes_stay_step_aside_during_tasks_and_close(qapp):
+    from parachute.gui.notes import Board
+
+    b = Board()
+    n1 = b.add("Answer", "500-700 CHF", "answer")
+    n2 = b.add("Shipping", "5.99 EUR")
+    assert b.notes == [n1, n2] and n2.y() >= n1.y()
+    b.step_aside()
+    n3 = b.add("Later", "made during a task")
+    assert b.stepped_aside and n3 in b.notes
+    b.come_back()
+    assert not b.stepped_aside
+    n1.copy()
+    from PySide6.QtWidgets import QApplication
+
+    assert QApplication.clipboard().text() in ("500-700 CHF", "")  # offscreen clipboard may be empty
+    n1.dismiss()
+    assert b.notes == [n2, n3]
+
+
+def test_settings_has_web_search_switch_off_by_default(qapp):
+    from parachute.gui.settings import SettingsCard
+
+    card = SettingsCard(config.Config())
+    assert not card.web.isChecked() and card.choices().web_search is False
+    card.web.setChecked(True)
+    assert card.needs_restart()
+
+
+def test_consent_notice_lists_questions_and_web_search():
+    from parachute.safety.consent import notice
+
+    cfg = config.Config()
+    assert "WITHOUT screenshots" in notice(cfg) and "Web search is ON" not in notice(cfg)
+    cfg.privacy.web_search = True
+    assert "Web search is ON" in notice(cfg)
+
+
+def test_codex_web_search_only_when_switched_on():
+    from parachute.providers import codex
+
+    assert 'web_search = "disabled"' in codex.codex_config(False)
+    assert 'web_search = "cached"' in codex.codex_config(True)

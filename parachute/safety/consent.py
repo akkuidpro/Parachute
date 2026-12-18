@@ -18,6 +18,9 @@ def notice(cfg: config.Config) -> str:
     monitor = "all monitors" if cfg.screen.monitor == 0 else f"monitor {cfg.screen.monitor}"
     apps = ("\n  3. The NAMES of the apps in your Start menu (no paths), so misheard app names can be fixed."
             if cfg.privacy.share_app_names else "")
+    search = ("\n  Web search is ON: for questions, OpenAI may look things up on the web (through OpenAI's\n"
+              "  own search). Only the question text is used for that."
+              if cfg.privacy.web_search else "")
     shots = ("ON: screenshots are also saved on this PC" if cfg.privacy.save_screenshots
              else "ON (debug): the last 3 screenshots of a failed task are saved on this PC"
              if cfg.debug.save_failed_task_screenshots else "never saved to disk")
@@ -31,9 +34,12 @@ ONLY while a task is running:
      voice. In wake mode, speech without "{cfg.listening.wake_phrase}" is thrown away.
   2. Screenshots of {monitor}, shrunk to at most {cfg.screen.max_width} px wide, one per step,
      plus the title of the window in front and the short list of steps done so far.{apps}
+  Questions ("is 400 francs a good price for a Fox fork?") are answered WITHOUT screenshots:
+  only the text of the question is sent.{search}
 
 Never sent anywhere:
   - Audio. Speech recognition runs on this PC and audio is never saved.
+  - Parachute's own voice (if you turn it on): Windows makes it on this PC.
   - Screenshots while idle or paused ({shots}).
   - Your files, passwords, card numbers or tokens (Parachute refuses to type them
     and stops on sign-in and payment screens).
