@@ -645,7 +645,7 @@ class ParachuteApp(QObject):
         from parachute.voice import transcribe
 
         if transcribe.is_downloaded(self.cfg.listening.whisper_model):
-            self._connect()
+            self._offer_wake_model()
             return
         card = NoticeCard("Download the speech model?",
                           "Parachute understands your voice on this PC with a speech model "
@@ -663,6 +663,47 @@ class ParachuteApp(QObject):
         card.finished.connect(chosen)
         card.present()
 
+    def _offer_wake_model(self) -> None:
+        """Once: a tiny extra model (about 75 MB) that spots "hey sky" while you are still speaking."""
+        from parachute.gui.popups import NoticeCard
+        from parachute.voice import wake
+
+        li = self.cfg.listening
+        if not wake.wants_download(li.wake_model, li.whisper_model):
+            self._connect()
+            return
+        card = NoticeCard("Faster wake word?",
+                          "A tiny extra speech model (about 75 MB) lets Parachute show \"Listening…\" the moment "
+                          "you say its name. It is downloaded once from Hugging Face and then runs offline on this PC. "
+                          "No audio leaves your PC.",
+                          ok="Download", cancel="Not now")
+
+        def chosen(ok) -> None:
+            if not ok:
+                config.set_value("listening", "wake_model", "", self.config_path)
+                li.wake_model = ""
+                self._connect()
+                return
+            self.toast("Downloading the tiny wake model…")
+            threading.Thread(target=self._wake_download_worker, args=(li.wake_model,), daemon=True).start()
+
+        card.finished.connect(chosen)
+        card.present()
+
+    def _wake_download_worker(self, name: str) -> None:
+        from parachute.voice import transcribe
+
+        net.guard_enabled = False  # the one download you agreed to
+        os.environ.pop("HF_HUB_OFFLINE", None)
+        try:
+            transcribe.download(name)
+        except Exception as e:
+            log.warning("Wake model download failed: %s", e)  # not fatal: the main model checks instead
+        finally:
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            net.guard_enabled = True
+        self.invoker.post(self._connect)
+
     def _download_worker(self) -> None:
         from parachute.voice import transcribe
 
@@ -679,7 +720,7 @@ class ParachuteApp(QObject):
         finally:
             os.environ["HF_HUB_OFFLINE"] = "1"
             net.guard_enabled = True
-        self.invoker.post(self._connect)
+        self.invoker.post(self._offer_wake_model)
 
     def _connect(self) -> None:
         threading.Thread(target=self._connect_worker, daemon=True).start()

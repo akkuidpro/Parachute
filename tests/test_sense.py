@@ -64,3 +64,24 @@ def test_listen_app_shows_original_when_changed(monkeypatch):
     assert seen == ["search for dt swiss reels"]
     app.cfg.listening.sense_check = False
     assert app.correct("search for dt swiss reels") == "search for dt swiss reels"
+
+
+def test_heard_text_is_shown_under_understanding_even_without_sense_check():
+    from parachute import config
+    from parachute.voice.app import ListenApp
+
+    app = ListenApp.__new__(ListenApp)
+    app.cfg = config.Config()
+    app.cfg.listening.sense_check = False
+
+    class C:
+        fixes = []
+
+        def correct(self, t):
+            return t
+
+    app.corrector = C()
+    seen = []
+    app.checking = seen.append
+    app.correct("open zen")
+    assert seen == ["open zen"]

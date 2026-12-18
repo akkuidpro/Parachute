@@ -460,7 +460,7 @@ def test_listening_shows_while_still_speaking_and_command_is_kept():
     i_heard = states.index((LISTENING, HEARD_YOU))
     i_understanding = states.index((LISTENING, UNDERSTANDING))
     assert i_heard < i_understanding  # "Listening…" came while speaking, before the end
-    assert checks and checks[0] == 19200  # a quick check on the first second of speech
+    assert checks and checks[0] <= 12800  # a quick check within the first 0.4 s of speech
     assert ran == ["open notepad"]  # nothing of the sentence was lost
 
 
@@ -472,3 +472,34 @@ def test_quick_check_ignores_speech_without_wake_phrase():
     assert not s.heard_wake(b"")
     s = WakeSpotter(lambda pcm: "Hello, Sky!", CommandFilter("wake", "hey sky", "pause listening"))
     assert s.heard_wake(b"")
+
+
+def test_wake_check_prefers_tiny_model_over_the_main_model(monkeypatch):
+    from parachute.voice import transcribe, wake
+
+    on_disk = {"tiny", "small"}
+    monkeypatch.setattr(transcribe, "is_downloaded", lambda n: n in on_disk)
+    loaded = []
+
+    class Quick:
+        def __init__(self, name):
+            loaded.append(name)
+
+    monkeypatch.setattr(wake, "QuickTranscriber", Quick)
+    main = object()
+    s = wake.load_spotter("small", main, None)
+    assert loaded == ["tiny"] and s.transcribe is not main
+    on_disk.discard("tiny")
+    loaded.clear()
+    s = wake.load_spotter("small", main, None)
+    assert loaded == [] and s.transcribe is main  # nothing smaller: reuse the main model
+    assert wake.wants_download("tiny", "small") is True
+    assert wake.wants_download("", "small") is False
+    on_disk.add("tiny")
+    assert wake.wants_download("tiny", "small") is False
+
+
+def test_wake_is_checked_early_and_often():
+    from parachute.voice import listener
+
+    assert listener.WAKE_FIRST_S <= 0.4 and listener.WAKE_EVERY_S <= 0.25

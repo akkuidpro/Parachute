@@ -207,7 +207,8 @@ class ListenApp:
         try:
             from parachute.voice.wake import load_spotter
 
-            return load_spotter(self.cfg.listening.whisper_model, self.transcribe, self.filter)
+            return load_spotter(self.cfg.listening.whisper_model, self.transcribe, self.filter,
+                                preferred=self.cfg.listening.wake_model)
         except Exception as e:
             log.warning("Quick wake check not available: %s", e)
             return None
@@ -215,11 +216,11 @@ class ListenApp:
     def correct(self, text: str) -> str:
         fixed = self.corrector.correct(text)
         fixes = list(self.corrector.fixes)
+        self.checking(fixed)  # "Understanding…" with what was heard under it
         if self.cfg.listening.sense_check:
             from parachute.voice import sense
 
             if sense.needs_check(fixed):
-                self.checking(fixed)
                 started = time.monotonic()
                 fixed, _ = sense.check(self.provider, fixed, (getattr(self.agent, "apps", "") or "")[:1500])
                 log.info("Sense check took %.1fs", time.monotonic() - started)
@@ -228,7 +229,7 @@ class ListenApp:
         return fixed
 
     def checking(self, command: str) -> None:
-        """Shown while the sense check runs (a second or two)."""
+        """Shown as soon as the sentence is transcribed, while it is checked (a second or two)."""
         print(f"[checking]  \"{command}\"", flush=True)
 
     def preview(self, command: str, stopped) -> bool:

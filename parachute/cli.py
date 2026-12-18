@@ -639,7 +639,9 @@ def cmd_voice(args: argparse.Namespace) -> int:
             print("Afterwards speech recognition runs offline on this PC. No audio is sent anywhere.")
             path = transcribe.download(name)
             print(f"Done: {path}")
-        if name != cfg.listening.whisper_model:
+        if name == cfg.listening.wake_model:
+            print("This model is used for the quick wake-phrase check.")
+        elif name != cfg.listening.whisper_model:
             config.set_value("listening", "whisper_model", name, args.config)
             print(f"Parachute now uses '{name}'. Restart Parachute to use it.")
         return 0

@@ -48,6 +48,9 @@ languages = "en, de"
 sense_check = true
 # Empty = Windows default microphone. Or a number / part of a name from: python -m parachute voice devices
 microphone = ""
+# A tiny extra speech model (about 75 MB, downloaded once if you agree) that only spots the wake
+# phrase while you speak, so "Listening…" shows at once. "" = off.
+wake_model = "tiny"
 
 [screen]
 # Which monitor the agent looks at: 1 = first monitor, 2 = second, ... 0 = all monitors together.

@@ -261,7 +261,7 @@ def test_screenshot_failure_ends_task_with_plain_message():
 
 def test_clicking_the_same_field_again_and_again_gets_a_nudge_then_a_plain_stop():
     """Like the bikeshop search field: clicks a few pixels apart, nothing happens."""
-    clicks = [act(action="click", x=716 + i % 5, y=119, reason="click search field") for i in range(12)]
+    clicks = [act(action="click", x=716 + i % 5, y=119, reason="click the button") for i in range(12)]
     agent, provider, _, inp = make(clicks, window_title=lambda: "Zen")
     res = agent.run("search bikeshop for dt swiss")
     assert sum(1 for e in inp.log if e[0] == "click") == 2  # never more than twice
@@ -284,11 +284,11 @@ def test_instructions_explain_web_search_fields():
     from parachute.agent.loop import instructions
 
     text = instructions(1280, 720, "")
-    assert "Never click the\n  same spot more than twice" in text and "ctrl+l" in text and "type your text right away" in text
+    assert "Never click the\n  same spot more than twice" in text and "ctrl+l" in text and "type immediately with type_text" in text
 
 
 def test_failed_task_screenshots_only_when_turned_on(tmp_path):
-    clicks = [act(action="click", x=100, y=50 + i % 3, reason="click search field") for i in range(12)]
+    clicks = [act(action="click", x=100, y=50 + i % 3, reason="click the button") for i in range(12)]
     agent, _, _, _ = make(clicks, window_title=lambda: "Zen")
     agent.run("search")
     assert not list(tmp_path.iterdir())  # off: nothing saved
@@ -311,3 +311,26 @@ def test_config_adds_debug_section_keeping_comments(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "# my comment" in text and "[debug]" in text
     assert config.load(path)[0].debug.save_failed_task_screenshots is True
+
+
+def test_after_clicking_a_search_field_it_types_instead_of_clicking_around():
+    """A real run: the first click hit the field, then 7 more clicks 20-100 px around it."""
+    replies = [act(action="click", x=713, y=120, reason="focus the search field"),
+               act(action="click", x=695, y=119, reason="focus the search field"),
+               act(action="click", x=616, y=120, reason="focus the search field"),
+               act(action="type_text", text="bergtech grips", reason="search"),
+               act(action="done", text="ok"), act(action="done", text="ok", confirmed=True)]
+    agent, provider, _, inp = make(replies, window_title=lambda: "Zen")
+    res = agent.run("search the shop for bergtech grips")
+    assert res.status == "done"
+    assert sum(1 for e in inp.log if e[0] == "click") == 1  # only the first click happened
+    assert any("It is active even if no text cursor is visible" in str(r["input"]) for r in provider.requests)
+
+
+def test_clicking_elsewhere_after_a_field_is_fine():
+    replies = [act(action="click", x=700, y=120, reason="focus the search field"),
+               act(action="click", x=300, y=500, reason="open the product"),
+               act(action="done", text="ok"), act(action="done", text="ok", confirmed=True)]
+    agent, _, _, inp = make(replies, window_title=lambda: "Zen")
+    assert agent.run("x").status == "done"
+    assert sum(1 for e in inp.log if e[0] == "click") == 2

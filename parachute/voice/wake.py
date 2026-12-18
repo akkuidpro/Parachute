@@ -65,20 +65,38 @@ class QuickTranscriber:
         return " ".join(s.text.strip() for s in segments).strip()
 
 
-def load_spotter(main_model: str, main_transcriber, command_filter: CommandFilter):
-    """Use the smallest speech model on this PC. If the main model is already small, reuse it."""
+def load_spotter(main_model: str, main_transcriber, command_filter: CommandFilter, preferred: str = "tiny"):
+    """Use the fastest speech model on this PC for the wake check (tiny if it is there).
+
+    The main model is reused only when nothing smaller is on disk. Nothing is downloaded here.
+    """
     from parachute.voice.transcribe import is_downloaded
 
+    order = list(WAKE_MODELS)
+    if preferred and preferred in order:
+        order.remove(preferred)
+        order.insert(0, preferred)
+    for name in order:
+        if name == main_model:
+            break  # nothing smaller than the main model: reuse it below
+        if not is_downloaded(name):
+            continue
+        try:
+            started = time.monotonic()
+            quick = QuickTranscriber(name)
+            log.info("Quick wake check uses the %s model (loaded in %.1fs)", name, time.monotonic() - started)
+            return WakeSpotter(quick, command_filter)
+        except Exception as e:
+            log.warning("Quick wake model %s not usable: %s", name, e)
     if main_model in WAKE_MODELS:
+        log.info("Quick wake check uses the main %s model", main_model)
         return WakeSpotter(main_transcriber, command_filter)
-    for name in WAKE_MODELS:
-        if is_downloaded(name):
-            try:
-                started = time.monotonic()
-                quick = QuickTranscriber(name)
-                log.info("Quick wake check uses the %s model (loaded in %.1fs)", name, time.monotonic() - started)
-                return WakeSpotter(quick, command_filter)
-            except Exception as e:
-                log.warning("Quick wake model %s not usable: %s", name, e)
     log.info("No small speech model on this PC: the wake phrase is found after you stop speaking")
     return None
+
+
+def wants_download(wake_model: str, main_model: str) -> bool:
+    """True when the tiny wake model is wanted but not on this PC yet (we then ask once)."""
+    from parachute.voice.transcribe import is_downloaded
+
+    return bool(wake_model) and wake_model in WAKE_MODELS and wake_model != main_model and not is_downloaded(wake_model)

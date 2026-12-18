@@ -29,6 +29,9 @@ CHANGE_POLL_SECONDS = 0.5
 REPEAT_LIMIT = 3  # the same action this many times in a row = stuck
 NEAR_PX = 25      # clicks closer than this (screenshot pixels) count as the same spot
 NUDGE_LIMIT = 2   # after this many "try another way" notes for one spot, stop and explain
+# A click whose reason is about a text field; a second click this close to it is not carried out.
+FIELD_WORDS = re.compile(r"\b(search|field|box|input|address|url|text ?bar|search ?bar|suche|feld)", re.I)
+FIELD_DX, FIELD_DY = 160, 40
 
 
 def apps_note(apps: str) -> str:
@@ -93,9 +96,9 @@ Rules:
 - If an action did not work, try a different approach instead of repeating it. Never click the
   same spot more than twice. When a click did not change anything, say in "reason" what you see
   there, then try another way.
-- Text fields and search on web pages: after ONE click into a field, type your text right away
-  (the text cursor is often too thin to see in a screenshot), then check that your text is visible
-  in the field and press enter. If the field does not react: the search may
+- Text fields and search on web pages: a text cursor is often invisible in a screenshot. After ONE
+  click into a field, type immediately with type_text; never click the same field again first.
+  Then check that your text is visible in the field and press enter. If the field does not react: the search may
   sit behind a magnifier icon or a "Search" button (click that), the page may still be loading
   (wait), a cookie or pop-up banner may cover it (close or accept the banner only if it is about
   cookies), the field may be a bit higher or lower (aim at its centre), or press tab to move into
@@ -321,6 +324,13 @@ class Agent:
                 history.append(f"Step {step}: {problem}")
                 self.on_step(step, "   (not typed: open or click the right app first)")
                 continue
+            field = self._field_reclick(action, executed)
+            if field:
+                log.info("Second click near a text field at (%g, %g): asking the model to type instead",
+                         action.x, action.y)
+                history.append(f"Step {step}: NOT DONE: {field}")
+                self.on_step(step, "   (typing instead of clicking again)")
+                continue
             nudge = self._near_repeat(action, executed)
             if nudge:
                 spot = (round(action.x / NEAR_PX), round(action.y / NEAR_PX))
@@ -354,6 +364,21 @@ class Agent:
         return self._end(
             "step_limit", f"Stopped after {self.max_steps} steps without finishing. Try a smaller task.", step, history
         )
+
+    @staticmethod
+    def _field_reclick(action, executed: list) -> str:
+        """After a click that focused a text field, the next step must be typing, not more clicks
+        around it (the text cursor is often invisible in a screenshot, which made the model retry)."""
+        if action.action != "click" or not executed:
+            return ""
+        last = executed[-1]
+        if last.action != "click" or not FIELD_WORDS.search(last.reason or ""):
+            return ""
+        if abs(action.x - last.x) <= FIELD_DX and abs(action.y - last.y) <= FIELD_DY:
+            return (f"you just clicked the text field at ({last.x:g}, {last.y:g}). It is active even if no text "
+                    "cursor is visible. Type the text now with type_text (then press enter). Click again only "
+                    "if your typed text does not appear.")
+        return ""
 
     @staticmethod
     def _near_repeat(action, executed: list) -> str:

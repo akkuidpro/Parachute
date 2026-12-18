@@ -53,6 +53,7 @@ class ListeningConfig:
     languages: str = "en, de"
     sense_check: bool = True
     microphone: str = ""
+    wake_model: str = "tiny"  # tiny speech model only for spotting the wake phrase fast ("" = off)
 
 
 @dataclass

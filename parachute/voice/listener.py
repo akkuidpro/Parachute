@@ -26,7 +26,7 @@ HEARD_YOU = "Yes? Say the command."   # LISTENING detail: the wake phrase was he
 UNDERSTANDING = "Understanding…"      # LISTENING detail: the sentence is being transcribed
 
 # Early wake check while speaking: from 0.6 s of speech on, every 0.3 s, until 3 s.
-WAKE_FIRST_S, WAKE_EVERY_S, WAKE_UNTIL_S, WAKE_WINDOW_S = 0.6, 0.3, 3.0, 2.0
+WAKE_FIRST_S, WAKE_EVERY_S, WAKE_UNTIL_S, WAKE_WINDOW_S = 0.35, 0.2, 3.0, 1.5
 FRAME_S = 0.03
 
 
