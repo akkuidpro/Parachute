@@ -1,0 +1,99 @@
+# Parachute configuration. Edit and restart, or use `python -m parachute config check`.
+# Secrets never go in this file: ChatGPT tokens live in Windows Credential Manager,
+# and an API key is only read from the OPENAI_API_KEY environment variable.
+
+[provider]
+# auto     = first one that is set up: chatgpt, codex, api_key, local
+# codex    = your ChatGPT plan through OpenAI's Codex CLI (python -m parachute signin)
+# chatgpt  = your ChatGPT plan through direct "Sign in with ChatGPT" (signin --direct)
+# api_key  = only OPENAI_API_KEY
+# local    = only the local OpenAI-compatible server at base_url
+kind = "auto"
+# Local server, e.g. Ollama "http://127.0.0.1:11434/v1", LM Studio "http://127.0.0.1:1234/v1".
+# Must be on this PC or your private network. Leave empty to disable.
+base_url = ""
+# Model name. Empty = your ChatGPT account's default (required for api_key/local).
+model = ""
+# Full path to codex.cmd / codex.exe / codex.js. Empty = find it automatically.
+codex_path = ""
+
+[listening]
+# "wake" acts only on speech that starts with wake_phrase. "open" acts on everything you say.
+mode = "wake"
+wake_phrase = "hey sky"
+# Comma-separated mishearings of the wake phrase. They work only when a command follows
+# ("this guy open notepad"), never alone. Empty = off. Change these if you change wake_phrase.
+wake_alternates = "hi sky, hey guy, a sky, this guy, hey skype"
+pause_phrase = "pause listening"
+pause_hotkey = "ctrl+alt+p"
+# Start with the microphone closed until you turn listening on.
+start_paused = true
+# Seconds a transcribed command is shown before it runs (Esc cancels).
+confirm_delay_seconds = 4.0
+# webrtcvad aggressiveness, 0 (lenient) to 3 (strict).
+vad_aggressiveness = 2
+# faster-whisper model or a local folder path. Runs on this PC only.
+# "small" (480 MB) is quick. "large-v3-turbo" (1.6 GB) understands far better, English and German.
+whisper_model = "small"
+# "auto" uses an NVIDIA graphics card if one works, else the CPU. Or "cpu" / "cuda".
+whisper_device = "auto"
+whisper_compute_type = "int8"
+# How many guesses Whisper compares (1 = fastest, 5 = more accurate).
+whisper_beam_size = 5
+# Empty = guess the language of each command, but only among "languages". Or fix it: "en", "de".
+language = ""
+languages = "en, de"
+# Before a spoken command runs, the model checks whether it makes sense and fixes misheard
+# words ("dt swiss reels" -> "dt swiss wheels"). Text only. false = off.
+sense_check = true
+# Empty = Windows default microphone. Or a number / part of a name from: python -m parachute voice devices
+microphone = ""
+
+[screen]
+# Which monitor the agent looks at: 1 = first monitor, 2 = second, ... 0 = all monitors together.
+monitor = 1
+# Screenshots are shrunk to at most this width before they go to the model (smaller = cheaper).
+max_width = 1280
+jpeg_quality = 80
+
+[agent]
+max_steps = 25
+# Print actions instead of executing them.
+dry_run = false
+max_retries = 5
+# Minimize Parachute's console window during a task so the model doesn't see or click it.
+minimize_console = true
+
+[safety]
+# Press Esc twice within this many seconds to stop everything.
+kill_switch_window_seconds = 0.6
+# Ask for Enter before sending, buying, paying, deleting, moving files or submitting forms.
+confirm_risky_actions = true
+# "important" = only sending messages, buying/paying, deleting or moving files, submitting forms.
+# "strict"    = also any delete/remove wording, the Delete key, select all + delete.
+# "off"       = never ask (not recommended).
+confirm_level = "important"
+
+[privacy]
+# Set by the first-run consent screen (stage 6). Do not edit by hand.
+consent_given = false
+# Off by default. Audio is never saved.
+save_screenshots = false
+# Tell the model the NAMES of the apps in your Start menu while a task runs, so it can
+# fix misheard app names. Never paths or anything else. Local speech correction uses them either way.
+share_app_names = true
+
+[logging]
+# DEBUG, INFO, WARNING or ERROR. Logs are text only, with secrets redacted.
+level = "INFO"
+
+[ui]
+show_indicator_dot = true
+# top-left, top-right, bottom-left or bottom-right
+indicator_position = "top-right"
+
+[debug]
+# Off by default. Only on this PC, never sent anywhere: when a task fails, the last 3
+# screenshots of that task are saved (with the click points marked) in the log folder,
+# in "failed-tasks". Turn it on in the tray menu or here.
+save_failed_task_screenshots = false

@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Build output
+build/
+dist/
+*.spec.bak
+# Never commit personal data
+*.log
+logs/
+failed-tasks/
+screenshots/
+vocabulary.txt
+config.toml
+!parachute/default_config.toml
+.env
+*.key
+# Speech models
+whisper/
+*.bin
+# Codex home / credentials
+codex/
+auth.json

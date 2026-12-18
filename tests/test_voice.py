@@ -1,0 +1,401 @@
+import threading
+import time
+
+import pytest
+
+from parachute import config
+from parachute.ui.keys import to_pynput
+from parachute.voice.commands import CommandFilter
+from parachute.voice.listener import ACTING, LISTENING, PAUSED, Listener, wait_for_cancel
+from parachute.voice.vad import FRAME_BYTES, Segmenter
+
+SPEECH = b"\x01" * FRAME_BYTES
+QUIET = b"\x00" * FRAME_BYTES
+
+
+def is_speech(frame: bytes) -> bool:
+    return frame == SPEECH
+
+
+# --- VAD segmenter -----------------------------------------------------------
+
+def test_segmenter_returns_utterance_after_silence():
+    seg = Segmenter(is_speech, end_silence_ms=300)
+    out = [seg.push(f) for f in [QUIET] * 5 + [SPEECH] * 30 + [QUIET] * 10]
+    done = [o for o in out if o]
+    assert len(done) == 1
+    assert done[0].count(SPEECH) == 30  # the start of the first word is kept
+    assert not seg.active
+
+
+def test_segmenter_ignores_short_noise_and_wrong_frame_sizes():
+    seg = Segmenter(is_speech, end_silence_ms=300, min_ms=600)
+    out = [seg.push(f) for f in [SPEECH] * 9 + [QUIET] * 12]
+    assert not any(out)
+    assert seg.push(b"\x01" * 10) is None
+
+
+def test_segmenter_cuts_very_long_speech():
+    seg = Segmenter(is_speech, max_ms=900)
+    out = [seg.push(SPEECH) for _ in range(60)]
+    assert sum(1 for o in out if o) >= 1
+
+
+# --- wake / open / pause decisions --------------------------------------------
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_wake_mode_needs_wake_phrase():
+    f = CommandFilter("wake", "hey sky", "pause listening")
+    assert f.decide("Hey Sky, open Notepad.").text == "open notepad"
+    assert f.decide("Hey Sky, open Notepad.").kind == "command"
+    assert f.decide("open notepad").kind == "discard"
+    assert f.decide("").kind == "discard"
+
+
+def test_wake_phrase_tolerates_small_transcription_errors():
+    f = CommandFilter("wake", "hey sky", "pause listening")
+    assert f.decide("Hey Skye open the browser").text == "open the browser"
+
+
+def test_wake_alternates_need_a_command_after_them():
+    f = CommandFilter("wake", "hey sky", "pause listening", alternates="this guy, hi sky")
+    assert f.decide("This guy open notepad.").text == "open notepad"
+    assert f.decide("Hi Sky, open Notepad!").text == "open notepad"
+    assert f.decide("this guy").kind == "discard"  # alone never wakes
+    assert f.decide("look at this guy open the door").kind == "discard"  # must be at the start
+    assert CommandFilter("wake", "hey sky", "pause listening").decide("this guy open notepad").kind == "discard"
+
+
+def test_bare_wake_phrase_arms_follow_up_window():
+    clock = Clock()
+    f = CommandFilter("wake", "hey sky", "pause listening", follow_up_s=8, clock=clock)
+    assert f.decide("Hey sky.").kind == "wake_only"
+    clock.t += 3
+    assert f.decide("open notepad").text == "open notepad"
+    assert f.decide("open notepad").kind == "discard"  # window used up
+    f.decide("hey sky")
+    clock.t += 9
+    assert f.decide("open notepad").kind == "discard"  # window expired
+
+
+def test_open_mode_takes_everything_but_noise():
+    f = CommandFilter("open", "hey sky", "pause listening")
+    assert f.decide("open notepad").text == "open notepad"
+    assert f.decide("hey sky open notepad").text == "open notepad"
+    assert f.decide("Thank you.").kind == "discard"
+    assert f.decide("you").kind == "discard"
+
+
+def test_pause_phrase_in_both_modes():
+    assert CommandFilter("wake", "hey sky", "pause listening").decide("Pause listening.").kind == "pause"
+    assert CommandFilter("wake", "hey sky", "pause listening").decide("hey sky pause listening").kind == "pause"
+    assert CommandFilter("open", "hey sky", "pause listening").decide("pause listening please").kind == "pause"
+
+
+# --- hotkey text ---------------------------------------------------------------
+
+@pytest.mark.parametrize("text,expected", [
+    ("ctrl+alt+p", "<ctrl>+<alt>+p"),
+    ("alt+ctrl+P", "<ctrl>+<alt>+p"),
+    ("ctrl+shift+f9", "<ctrl>+<shift>+<f9>"),
+    ("win+shift+l", "<shift>+<cmd>+l"),
+])
+def test_hotkey_conversion(text, expected):
+    assert to_pynput(text) == expected
+
+
+def test_bad_hotkey_rejected():
+    with pytest.raises(config.ConfigError):
+        to_pynput("p")
+
+
+# --- config.set_value keeps comments --------------------------------------------
+
+def test_set_value_keeps_comments(tmp_path):
+    path = tmp_path / "config.toml"
+    config.load(path)
+    config.set_value("listening", "mode", "open", path)
+    text = path.read_text(encoding="utf-8")
+    assert 'mode = "open"' in text
+    assert "# Parachute configuration" in text
+    assert config.load(path)[0].listening.mode == "open"
+    with pytest.raises(config.ConfigError):
+        config.set_value("listening", "mode", "shout", path)
+    assert config.load(path)[0].listening.mode == "open"  # file unchanged
+
+
+# --- listener state machine -------------------------------------------------------
+
+class FakeMic:
+    def __init__(self, frames):
+        self.frames = list(frames)
+        self.is_open = False
+        self.opened = 0
+        self.closed_while_acting = None
+        self.lock = threading.Lock()
+
+    def open(self):
+        self.is_open = True
+        self.opened += 1
+
+    def close(self):
+        self.is_open = False
+
+    def read(self, timeout=0.2):
+        with self.lock:
+            if self.is_open and self.frames:
+                return self.frames.pop(0)
+        time.sleep(0.005)
+        return None
+
+
+class Harness:
+    def __init__(self, utterances, mode="wake", start_listening=True, preview_ok=True, task=None):
+        frames = []
+        for _ in utterances:
+            frames += [SPEECH] * 12 + [QUIET] * 12
+        self.texts = list(utterances)
+        self.mic = FakeMic(frames)
+        self.states = []
+        self.notes = []
+        self.tasks = []
+        self.previews = []
+        self.preview_ok = preview_ok
+        self.task = task
+        self.listener = Listener(
+            mic=self.mic,
+            segmenter=Segmenter(is_speech, end_silence_ms=300),
+            transcribe=self.transcribe,
+            command_filter=CommandFilter(mode, "hey sky", "pause listening"),
+            run_task=self.run_task,
+            preview=self.preview,
+            on_state=lambda s, d: self.states.append((s, d)),
+            notify=self.notes.append,
+            correct=lambda t: t.replace("sand browser", "Zen Browser"),
+            start_listening=start_listening,
+        )
+        self.thread = threading.Thread(target=self.listener.run, daemon=True)
+
+    def transcribe(self, audio):
+        return self.texts.pop(0)
+
+    def preview(self, text, stopped):
+        self.previews.append(text)
+        assert not self.mic.is_open  # nothing is heard while a command is shown
+        return self.preview_ok
+
+    def run_task(self, text, stopped):
+        assert not self.mic.is_open
+        self.tasks.append(text)
+        if self.task:
+            return self.task(stopped)
+        return "Done after 1 step(s): ok"
+
+    def run_until(self, cond, timeout=3.0):
+        self.thread.start()
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not cond():
+            time.sleep(0.01)
+        self.listener.quit()
+        self.thread.join(2)
+        assert not self.thread.is_alive()
+
+
+def test_listener_runs_wake_commands_and_ignores_other_speech():
+    h = Harness(["what's for dinner", "hey sky open notepad"])
+    h.run_until(lambda: h.tasks)
+    assert h.tasks == ["open notepad"]
+    assert h.previews == ["open notepad"]
+    assert (ACTING, "open notepad") in h.states
+    assert h.notes[-1].startswith("Done")
+    assert not h.mic.is_open
+
+
+def test_listener_starts_paused_with_mic_closed():
+    h = Harness(["hey sky open notepad"], start_listening=False)
+    h.run_until(lambda: False, timeout=0.3)
+    assert h.mic.opened == 0
+    assert h.states[0] == (PAUSED, "")
+    assert h.tasks == []
+
+
+def test_toggle_opens_and_closes_microphone():
+    h = Harness([], start_listening=False)
+    h.thread.start()
+    time.sleep(0.1)
+    h.listener.toggle("hotkey")
+    deadline = time.monotonic() + 2
+    while not h.mic.is_open and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert h.mic.is_open and (LISTENING, "") in h.states
+    h.listener.toggle("hotkey")
+    deadline = time.monotonic() + 2
+    while h.mic.is_open and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not h.mic.is_open
+    assert h.states[-1] == (PAUSED, "")
+    h.listener.quit()
+    h.thread.join(2)
+
+
+def test_voice_pause_closes_microphone():
+    h = Harness(["pause listening", "hey sky open notepad"])
+    h.run_until(lambda: h.states and h.states[-1][0] == PAUSED and h.mic.opened)
+    assert not h.listener.listening_wanted
+    assert not h.mic.is_open
+    assert h.tasks == []
+    assert "paused" in h.notes[0].lower()
+
+
+def test_cancelled_preview_does_not_run():
+    h = Harness(["hey sky delete everything"], preview_ok=False)
+    h.run_until(lambda: h.notes)
+    assert h.tasks == []
+    assert h.notes == ["Cancelled."]
+
+
+def test_open_mode_runs_plain_speech():
+    h = Harness(["open notepad"], mode="open")
+    h.run_until(lambda: h.tasks)
+    assert h.tasks == ["open notepad"]
+
+
+def test_pausing_stops_a_running_task():
+    seen = {}
+
+    def task(stopped):
+        h.listener.set_listening(False, "hotkey")
+        seen["stopped"] = stopped()
+        return "Stopped after 1 step(s): Stopped."
+
+    h = Harness(["hey sky open notepad"], task=task)
+    h.run_until(lambda: h.notes)
+    assert seen["stopped"] is True
+    assert not h.listener.listening_wanted
+
+
+def test_microphone_error_pauses_and_tells_user():
+    h = Harness([])
+
+    def broken():
+        raise OSError("no input device")
+
+    h.mic.open = broken
+    h.run_until(lambda: h.notes)
+    assert "Microphone could not be opened" in h.notes[0]
+    assert not h.listener.listening_wanted
+
+
+def test_wait_for_cancel():
+    assert wait_for_cancel(0.05, lambda: False) is True
+    assert wait_for_cancel(5, lambda: True) is False
+
+
+def test_listener_corrects_command_before_preview():
+    h = Harness(["hey sky open sand browser"])
+    h.run_until(lambda: h.tasks)
+    assert h.previews == ["open Zen Browser"]
+    assert h.tasks == ["open Zen Browser"]
+
+
+def test_segmenter_keeps_a_bit_of_audio_before_speech():
+    from parachute.voice.vad import FRAME_BYTES, Segmenter
+
+    seg = Segmenter(lambda f: f[0] == 1, start_frames=4, start_ratio=0.75, end_silence_ms=90, min_ms=30,
+                    pre_roll_ms=90)
+    quiet, loud = bytes([0]) * FRAME_BYTES, bytes([1]) * FRAME_BYTES
+    for _ in range(10):
+        seg.push(quiet)
+    out = None
+    for f in [loud] * 6 + [quiet] * 4:
+        out = seg.push(f) or out
+    assert out is not None
+    frames = [out[i:i + FRAME_BYTES][0] for i in range(0, len(out), FRAME_BYTES)]
+    assert frames[:3] == [0, 0, 0]  # pre-roll: quiet frames from just before the speech
+
+
+def test_quiet_audio_is_raised_but_never_clipped_hard():
+    import numpy as np
+
+    from parachute.voice.transcribe import normalise
+
+    quiet = np.array([0.0, 0.05, -0.05], dtype=np.float32)
+    louder = normalise(quiet)
+    assert abs(float(np.max(np.abs(louder))) - 0.4) < 1e-6  # 8x at most
+    normal = np.array([0.5, -0.5], dtype=np.float32)
+    assert (normalise(normal) == normal).all()
+
+
+class _FakeModel:
+    def __init__(self, probs):
+        self.probs = probs
+        self.used = None
+
+    def detect_language(self, audio):
+        return self.probs[0][0], self.probs[0][1], self.probs
+
+    def transcribe(self, audio, **kw):
+        from types import SimpleNamespace
+
+        self.used = kw
+        seg = SimpleNamespace(text=" open zen browser", no_speech_prob=0.1, avg_logprob=-0.1)
+        return iter([seg]), SimpleNamespace(language=kw["language"])
+
+
+def test_language_is_chosen_only_between_english_and_german():
+    from parachute.voice.transcribe import Transcriber
+
+    t = Transcriber.__new__(Transcriber)
+    t.model = _FakeModel([("nl", 0.5), ("de", 0.3), ("en", 0.2)])
+    t.name, t.device, t.language, t.languages, t.beam_size, t.hotwords, t.last = "x", "cpu", None, ["en", "de"], 5, None, {}
+    assert t(b"\x00\x10" * 48000) == "open zen browser"
+    assert t.model.used["language"] == "de" and t.model.used["beam_size"] == 5
+    assert t.model.used["condition_on_previous_text"] is False
+    assert t.last["language"] == "de" and 0.85 < t.last["confidence"] < 0.95
+
+
+@pytest.mark.parametrize("said", ["hey sky open notepad", "Hello Sky, open notepad.", "hi sky open notepad",
+                                  "Sky, open notepad", "hallo sky open notepad"])
+def test_all_wake_variants_work(said):
+    from parachute.voice.commands import CommandFilter
+
+    f = CommandFilter("wake", "hey sky", "pause listening")
+    d = f.decide(said)
+    assert d.kind == "command" and d.text == "open notepad"
+
+
+def test_bare_name_must_be_exact_and_first():
+    from parachute.voice.commands import CommandFilter
+
+    f = CommandFilter("wake", "hey sky", "pause listening")
+    assert f.decide("the sky is blue today").kind == "discard"
+    assert f.decide("skies are open").kind == "discard"
+    assert f.decide("Sky.").kind == "wake_only"
+
+
+def test_other_name_gets_the_same_variants():
+    from parachute.voice.commands import CommandFilter
+
+    f = CommandFilter("wake", "hey nova", "pause listening")
+    assert f.decide("hello nova open notepad").text == "open notepad"
+    assert f.decide("nova open notepad").text == "open notepad"
+    assert f.decide("hey sky open notepad").kind == "discard"
+
+
+def test_short_wake_phrase_is_decoded_quickly():
+    from parachute.voice.transcribe import Transcriber
+
+    t = Transcriber.__new__(Transcriber)
+    t.model = _FakeModel([("de", 0.6), ("en", 0.4)])
+    t.name, t.device, t.language, t.languages, t.beam_size, t.hotwords, t.last = "x", "cpu", None, ["en", "de"], 5, None, {}
+    t(b"\x00\x10" * 8000)  # 0.5 s
+    assert t.model.used["beam_size"] == 1 and t.model.used["language"] == "en"
+    t(b"\x00\x10" * 48000)  # 3 s: full quality
+    assert t.model.used["beam_size"] == 5 and t.model.used["language"] == "de"
