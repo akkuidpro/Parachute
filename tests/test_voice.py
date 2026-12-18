@@ -399,3 +399,76 @@ def test_short_wake_phrase_is_decoded_quickly():
     assert t.model.used["beam_size"] == 1 and t.model.used["language"] == "en"
     t(b"\x00\x10" * 48000)  # 3 s: full quality
     assert t.model.used["beam_size"] == 5 and t.model.used["language"] == "de"
+
+
+class _Seg:
+    """Segmenter stand-in: speech starts, keeps going, then ends."""
+
+    def __init__(self, frames_until_end):
+        self.active = False
+        self.frames = []
+        self.left = frames_until_end
+
+    def push(self, frame):
+        self.active = True
+        self.frames.append(frame)
+        self.left -= 1
+        if self.left == 0:
+            audio = b"".join(self.frames)
+            self.active, self.frames = False, []
+            return audio
+        return None
+
+    def reset(self):
+        self.active, self.frames = False, []
+
+
+def test_listening_shows_while_still_speaking_and_command_is_kept():
+    from parachute.voice.commands import CommandFilter
+    from parachute.voice.listener import HEARD_YOU, LISTENING, UNDERSTANDING, Listener
+    from parachute.voice.wake import WakeSpotter
+
+    states, ran, checks = [], [], []
+
+    class Mic:
+        is_open = False
+        n = 0
+
+        def open(self):
+            self.is_open = True
+
+        def close(self):
+            self.is_open = False
+
+        def read(self, timeout):
+            self.n += 1
+            if self.n > 120:
+                listener.quit()
+                return None
+            return b"\x01\x00" * 480
+
+    def quick(pcm):
+        checks.append(len(pcm))
+        return "hey sky"  # the quick model hears the wake phrase in the first second
+
+    filt = CommandFilter("wake", "hey sky", "pause listening")
+    listener = Listener(mic=Mic(), segmenter=_Seg(100), transcribe=lambda a: "hey sky open notepad",
+                        command_filter=filt, run_task=lambda c, s: ran.append(c) or "Done",
+                        preview=lambda c, s: True, on_state=lambda st, d: states.append((st, d)),
+                        start_listening=True, spotter=WakeSpotter(quick, filt))
+    listener.run()
+    i_heard = states.index((LISTENING, HEARD_YOU))
+    i_understanding = states.index((LISTENING, UNDERSTANDING))
+    assert i_heard < i_understanding  # "Listening…" came while speaking, before the end
+    assert checks and checks[0] == 19200  # a quick check on the first second of speech
+    assert ran == ["open notepad"]  # nothing of the sentence was lost
+
+
+def test_quick_check_ignores_speech_without_wake_phrase():
+    from parachute.voice.commands import CommandFilter
+    from parachute.voice.wake import WakeSpotter
+
+    s = WakeSpotter(lambda pcm: "the sky is blue", CommandFilter("wake", "hey sky", "pause listening"))
+    assert not s.heard_wake(b"")
+    s = WakeSpotter(lambda pcm: "Hello, Sky!", CommandFilter("wake", "hey sky", "pause listening"))
+    assert s.heard_wake(b"")

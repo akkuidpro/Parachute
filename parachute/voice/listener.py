@@ -22,6 +22,12 @@ from parachute.voice.commands import CommandFilter
 log = logging.getLogger("parachute.voice")
 
 PAUSED, LISTENING, ACTING = "paused", "listening", "acting"
+HEARD_YOU = "Yes? Say the command."   # LISTENING detail: the wake phrase was heard
+UNDERSTANDING = "Understanding…"      # LISTENING detail: the sentence is being transcribed
+
+# Early wake check while speaking: from 0.6 s of speech on, every 0.3 s, until 3 s.
+WAKE_FIRST_S, WAKE_EVERY_S, WAKE_UNTIL_S, WAKE_WINDOW_S = 0.6, 0.3, 3.0, 2.0
+FRAME_S = 0.03
 
 
 def wait_for_cancel(seconds: float, cancelled: Callable[[], bool], sleep=time.sleep, step: float = 0.05) -> bool:
@@ -48,7 +54,12 @@ class Listener:
         notify: Callable[[str], None] = lambda message: None,
         correct: Callable[[str], str] = lambda text: text,
         start_listening: bool = False,
+        spotter=None,
     ):
+        self.spotter = spotter  # quick wake check while speaking (WakeSpotter), or None
+        self._woke = False
+        self._checked_at = 0.0
+        self._speech_t0 = 0.0
         self.mic = mic
         self.segmenter = segmenter
         self.transcribe = transcribe
@@ -144,11 +155,34 @@ class Listener:
                 audio = self.segmenter.push(frame)
                 if audio is not None:
                     self.handle(audio)
+                    self._woke, self._checked_at = False, 0.0
+                elif getattr(self.segmenter, "active", False):
+                    self._early_wake()
         finally:
             self.mic.close()
             log.info("Listener stopped")
 
+    def _early_wake(self) -> None:
+        """While you speak: as soon as the wake phrase is in, show "Listening…" (recording goes on)."""
+        if self.spotter is None or self._woke or self.filter.mode != "wake":
+            return
+        frames = self.segmenter.frames
+        spoken = len(frames) * FRAME_S
+        if spoken < 0.1:
+            self._speech_t0 = time.monotonic()
+        if spoken < WAKE_FIRST_S or spoken > WAKE_UNTIL_S or spoken - self._checked_at < WAKE_EVERY_S:
+            return
+        self._checked_at = spoken
+        window = b"".join(frames[: int(WAKE_WINDOW_S / FRAME_S)])
+        if self.spotter.heard_wake(window):
+            self._woke = True
+            log.info("Wake phrase heard after %.1fs of speech (quick check %.2fs)", spoken, self.spotter.last_seconds)
+            self._set_state(LISTENING, HEARD_YOU)
+
     def handle(self, audio: bytes) -> None:
+        if self._woke:
+            self._set_state(LISTENING, UNDERSTANDING)
+        started, seconds = time.monotonic(), len(audio) / 32000
         try:
             text = self.transcribe(audio)
         except Exception as e:
@@ -156,6 +190,7 @@ class Listener:
             return
         finally:
             del audio  # audio is never kept
+        log.info("Speech transcribed in %.2fs (%.1fs of audio)", time.monotonic() - started, seconds)
         decision = self.filter.decide(text)
         if decision.kind == "discard":
             log.debug("Speech discarded (not a command)")  # the words themselves are not logged
@@ -166,7 +201,7 @@ class Listener:
             self.notify("Listening paused by voice. Press the hotkey or use the tray to resume.")
             return
         if decision.kind == "wake_only":
-            self._set_state(LISTENING, "Yes? Say the command.")
+            self._set_state(LISTENING, HEARD_YOU)
             return
         if self._quit.is_set() or not self._want.is_set():
             return

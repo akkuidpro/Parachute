@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from parachute import config, logging_setup, net, paths
 from parachute.voice.app import ListenApp
-from parachute.voice.listener import ACTING, PAUSED
+from parachute.voice.listener import ACTING, PAUSED, UNDERSTANDING
 
 log = logging.getLogger("parachute.gui")
 
@@ -281,6 +281,10 @@ class ParachuteApp(QObject):
             self.pill.set_status("acting", "Working", detail)
             self.dot.disappear()
             self._safe(self._clear_cards)  # old messages go away when a task starts
+            self.pill.appear()
+        elif detail == UNDERSTANDING:  # you stopped speaking; the sentence is being read
+            self.pill.set_status("acting", "Understanding…", "")
+            self.dot.disappear()
             self.pill.appear()
         elif detail:  # the wake phrase was heard
             self.tray.setToolTip("Parachute: listening for your command")

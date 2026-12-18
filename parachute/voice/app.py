@@ -167,6 +167,7 @@ class ListenApp:
             notify=self.notify,
             correct=self.correct,
             start_listening=not li.start_paused,
+            spotter=self._spotter(),
         )
         self.kill = getattr(agent, "kill", None)
         if self.kill:
@@ -202,6 +203,15 @@ class ListenApp:
         if self.tray:
             self.tray.notify(message)
 
+    def _spotter(self):
+        try:
+            from parachute.voice.wake import load_spotter
+
+            return load_spotter(self.cfg.listening.whisper_model, self.transcribe, self.filter)
+        except Exception as e:
+            log.warning("Quick wake check not available: %s", e)
+            return None
+
     def correct(self, text: str) -> str:
         fixed = self.corrector.correct(text)
         fixes = list(self.corrector.fixes)
@@ -210,7 +220,9 @@ class ListenApp:
 
             if sense.needs_check(fixed):
                 self.checking(fixed)
+                started = time.monotonic()
                 fixed, _ = sense.check(self.provider, fixed, (getattr(self.agent, "apps", "") or "")[:1500])
+                log.info("Sense check took %.1fs", time.monotonic() - started)
         self._heard = {fixed: text} if fixed != text else {}
         self._fixes = {fixed: fixes}
         return fixed

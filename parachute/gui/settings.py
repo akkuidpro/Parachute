@@ -175,7 +175,8 @@ class SettingsCard(Card):
         add("Microphone", self.microphone)
         self.model = combo(MODELS if any(k == self.start.model for k, _ in MODELS)
                            else MODELS + [(self.start.model, self.start.model)], self.start.model)
-        add("Speech model", self.model, "Runs on this PC only. A new model is downloaded once.")
+        add("Speech model", self.model, "Best understands you better but needs a moment longer per command. "
+            "Quick is faster but mishears more. Runs on this PC only; a new model is downloaded once.")
         self.language = combo(LANGUAGES, self.start.language)
         add("Language", self.language)
         self.sense = QCheckBox("Fix misheard words before a command runs")
